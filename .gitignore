@@ -19,3 +19,6 @@ frontend/vite.config.d.ts
 
 nginx/tls/*.pem
 backups/
+
+test1.csv
+tz_idp.md
