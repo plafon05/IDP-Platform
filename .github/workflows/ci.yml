@@ -1,164 +1,51 @@
 name: CI
-
-on:
-  push:
-    branches: [main]
-  pull_request:
-
+on: [push, pull_request, workflow_call]
 permissions:
   contents: read
-
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  backend:
-    name: Backend
+  foundation:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Setup Go
-        uses: actions/setup-go@v6
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
         with:
           go-version: "1.24.x"
-          cache-dependency-path: backend/go.sum
-
-      - name: Vet
-        run: go vet ./...
-
-      - name: Test
-        run: go test -race ./...
-
-  frontend:
-    name: Frontend
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Setup Node
-        uses: actions/setup-node@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: "24"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Test
-        run: npm test
-
-      - name: Build
-        run: npm run build
-
-  integration:
-    name: Integration
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16-alpine
+      - name: Frontend checks
+        working-directory: frontend
+        run: npm ci && npm run lint && npm test && npm run build
+      - name: Check modules
+        run: |
+          for service in services/*; do
+            (cd "$service" && go test -race ./... && go vet ./... && go build ./...) || exit 1
+          done
+      - name: Local configuration
+        run: python3 deploy/bootstrap/configure.py
+      - name: Generate SQL
+        run: |
+          for service in employee talent development-plan notification analytics; do
+            docker run --rm -v "$PWD:/src" -w "/src/services/$service" sqlc/sqlc:1.29.0 generate || exit 1
+          done
+          git diff --exit-code -- services
+      - name: Start foundation
+        run: docker compose --env-file .env.bootstrap -f compose.bootstrap.yml up --build -d
+      - name: Test foundation
         env:
-          POSTGRES_DB: idp_test
-          POSTGRES_USER: idp
-          POSTGRES_PASSWORD: idp
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U idp -d idp_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      redis:
-        image: redis:7-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    defaults:
-      run:
-        working-directory: backend
-    env:
-      TEST_DATABASE_URL: postgres://idp:idp@localhost:5432/idp_test?sslmode=disable
-      REDIS_URL: redis://localhost:6379
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Setup Go
-        uses: actions/setup-go@v6
-        with:
-          go-version: "1.24.x"
-          cache-dependency-path: backend/go.sum
-
-      - name: Integration tests
-        run: go test ./integration ./internal/notification -count=1 -v
-
-  containers:
-    name: Containers and production config
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Build application images
-        run: docker compose build backend frontend
-
-      - name: Create temporary TLS certificate
-        run: >-
-          mkdir -p /tmp/idp-nginx-tls &&
-          openssl req -x509 -newkey rsa:2048 -nodes
-          -keyout /tmp/idp-nginx-tls/privkey.pem
-          -out /tmp/idp-nginx-tls/fullchain.pem
-          -days 1 -subj '/CN=localhost'
-
-      - name: Validate production nginx
-        run: >-
-          docker run --rm
-          --add-host backend:127.0.0.1
-          --add-host frontend:127.0.0.1
-          --add-host minio:127.0.0.1
-          -v "$PWD/nginx/idp-platform.prod.conf:/etc/nginx/conf.d/default.conf:ro"
-          -v /tmp/idp-nginx-tls:/etc/nginx/tls:ro
-          nginx:1.27-alpine nginx -t
-
-      - name: Validate production Compose
-        env:
-          PUBLIC_URL: https://idp.example.test
-          TLS_CERT_DIR: /tmp/idp-nginx-tls
-          BACKEND_IMAGE: idp-platform-backend:local
-          FRONTEND_IMAGE: idp-platform-frontend:local
-          POSTGRES_DB: idp
-          POSTGRES_USER: idp
-          POSTGRES_PASSWORD: test-password
-          DATABASE_URL: postgres://idp:test-password@postgres:5432/idp?sslmode=disable
-          REDIS_PASSWORD: test-password
-          REDIS_URL: redis://:test-password@redis:6379/0
-          JWT_SECRETS: v1:test-secret
-          MINIO_ROOT_USER: minio-test
-          MINIO_ROOT_PASSWORD: test-password
-
-          MINIO_ACCESS_KEY: minio-app
-          MINIO_SECRET_KEY: test-password
-          SMTP_HOST: smtp.example.test
-          SMTP_PORT: "587"
-          SMTP_FROM_EMAIL: noreply@example.test
-        run: docker compose --profile tools -f docker-compose.prod.yml config -q
-
-      - name: Validate operations scripts
-        run: bash -n scripts/backup-production.sh scripts/restore-production.sh
+          BOOTSTRAP_ENV_FILE: .env.bootstrap
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://localhost:8081/health/ready; then break; fi
+            sleep 2
+          done
+          python3 tests/bootstrap.py
+          docker compose --env-file .env.bootstrap -f compose.bootstrap.yml exec -T -e BOOTSTRAP_HR_EMAIL=hr@example.test -e BOOTSTRAP_HR_NAME="Тестовый HR" employee /server bootstrap
+          python3 tests/activate_installation.py
+          npm install --prefix /tmp/idp-browser-tests playwright@1.58.2
+          /tmp/idp-browser-tests/node_modules/.bin/playwright install --with-deps chromium
+          NODE_PATH=/tmp/idp-browser-tests/node_modules node tests/browser.cjs
+          python3 tests/employee.py
+      - name: Stop foundation
+        if: always()
+        run: docker compose --env-file .env.bootstrap -f compose.bootstrap.yml down

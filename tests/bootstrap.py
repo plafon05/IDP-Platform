@@ -5,7 +5,7 @@ import os
 import urllib.request
 import urllib.error
 
-compose = ["docker", "compose", "--env-file", os.environ.get("BOOTSTRAP_ENV_FILE", "/private/tmp/idp-bootstrap.env"), "-f", "compose.bootstrap.yml"]
+compose = ["docker", "compose", "--env-file", os.environ.get("BOOTSTRAP_ENV_FILE", ".env.bootstrap"), "-f", "compose.bootstrap.yml"]
 services = ["employee", "talent", "development-plan", "notification", "analytics"]
 
 def run(*args, input=None, check=True):
@@ -15,17 +15,21 @@ for service in services:
     role = service.replace("-", "_")
     # An authenticated SQL query verifies the app role, migration and both tables.
     result = run("exec", "-T", service+"-db", "sh", "-ec",
-                 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h localhost -U '+role+' -d '+role+' -Atc "SELECT version,dirty FROM schema_migrations; SELECT count(*) FROM outbox; SELECT count(*) FROM processed_events;"')
-    assert result.stdout.decode().splitlines() == ["1|f", "0", "0"]
+                 'PGPASSWORD="$APP_PASSWORD" psql -h "$HOSTNAME" -U '+role+' -d '+role+' -Atc "SELECT version,dirty FROM schema_migrations; SELECT count(*) FROM outbox; SELECT count(*) FROM processed_events;"')
+    expected_version = "4|f" if service == "employee" else "2|f" if service == "notification" else "1|f"
+    assert result.stdout.decode().splitlines()[0] == expected_version
     denied = run("exec", "-T", service+"-db", "sh", "-ec",
-                 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h localhost -U '+role+' -d '+role+' -c "CREATE ROLE forbidden;"', check=False)
+                 'PGPASSWORD="$APP_PASSWORD" psql -h "$HOSTNAME" -U '+role+' -d '+role+' -c "CREATE ROLE forbidden;"', check=False)
     assert denied.returncode != 0
     other = "talent" if service != "talent" else "employee"
     denied = run("exec", "-T", other+"-db", "sh", "-ec",
-                 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h localhost -U '+role+' -d '+other+' -c "SELECT 1;"', check=False)
+                 'PGPASSWORD="$APP_PASSWORD" psql -h "$HOSTNAME" -U '+role+' -d '+other+' -c "SELECT 1;"', check=False)
     assert denied.returncode != 0
     denied = run("exec", "-T", service+"-db", "sh", "-ec",
-                 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h localhost -U '+role+' -d '+role+' -c "UPDATE schema_migrations SET dirty=true;"', check=False)
+                 'PGPASSWORD="$APP_PASSWORD" psql -h "$HOSTNAME" -U '+role+' -d '+role+' -c "UPDATE schema_migrations SET dirty=true;"', check=False)
+    assert denied.returncode != 0
+    denied = run("exec", "-T", service+"-db", "sh", "-ec",
+                 'PGPASSWORD="$APP_PASSWORD" psql -h "$HOSTNAME" -U postgres -d '+role+' -c "SELECT 1;"', check=False)
     assert denied.returncode != 0
     # Round-trip dump into a separate temporary database, without replacing source.
     dump = run("exec", "-T", service+"-db", "pg_dump", "-U", "postgres", "-d", role, "-Fc").stdout
@@ -33,7 +37,7 @@ for service in services:
     try:
         run("exec", "-T", service+"-db", "pg_restore", "-U", "postgres", "-d", "restore_check", "--exit-on-error", input=dump)
         restored = run("exec", "-T", service+"-db", "psql", "-U", "postgres", "-d", "restore_check", "-Atc", "SELECT version,dirty FROM schema_migrations")
-        assert restored.stdout.strip() == b"1|f"
+        assert restored.stdout.decode().strip() == expected_version
     finally:
         run("exec", "-T", service+"-db", "dropdb", "-U", "postgres", "restore_check")
     run("run", "--rm", service+"-migrate")

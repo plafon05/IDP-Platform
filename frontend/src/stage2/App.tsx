@@ -1,0 +1,167 @@
+import { useState } from 'react';
+import { QueryClient, QueryClientProvider, useQuery, useMutation } from '@tanstack/react-query';
+import { Alert, Button, Card, Checkbox, ConfigProvider, Form, Input, Layout, Select, Space, Spin, Table, Typography } from 'antd';
+import ruRU from 'antd/locale/ru_RU';
+
+type Identity = { account_id: string; employee_id: string; full_name: string; email: string; roles: string[]; hr_department_id: string | null };
+type Employee = { id: string; full_name: string; email: string; position: string; active: boolean; revision: number };
+type Department = { id: string; name: string };
+type EmployeeInput = {
+  full_name: string; email: string; position: string; department_id?: string;
+  manager_id?: string; roles: string[]; hr_department_id?: string; active: boolean; revision?: number;
+};
+const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
+let accessToken: string | null = null;
+let refreshPromise: Promise<void> | null = null;
+async function api<T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST', retry = true): Promise<T> {
+  const response = await fetch('/api/v1' + path, {
+    method, credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (response.status === 401 && !path.startsWith('/auth/') && retry) {
+    refreshPromise ??= api<{ access_token: string }>('/auth/refresh', {}, 'POST', false).then(result => { accessToken = result.access_token; }).finally(() => { refreshPromise = null; });
+    await refreshPromise;
+    return api<T>(path, body, method, false);
+  }
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({ code: 'UNAVAILABLE', correlation_id: response.headers.get('X-Request-ID') }));
+    const messages: Record<string, string> = {
+      UNAUTHORIZED: 'Вход не выполнен или сессия завершена', FORBIDDEN: 'Недостаточно прав',
+      INVALID_CHALLENGE: 'Ссылка уже использована или срок её действия истёк',
+      RATE_LIMITED: 'Слишком много попыток. Повторите через минуту', CONFLICT: 'Данные конфликтуют с существующей записью',
+      INVALID_PASSWORD: 'Пароль должен содержать от 12 до 128 байт', VERSION_CONFLICT: 'Запись уже изменена. Обновите страницу',
+    };
+    throw new Error((messages[error.code as string] || 'Не удалось выполнить операцию') + ' · ' + String(error.correlation_id || ''));
+  }
+  return response.status === 204 || response.status === 202 ? undefined as T : await response.json() as T;
+}
+function Failure({ error }: { error: unknown }) { return error ? <Alert type="error" showIcon message={error instanceof Error ? error.message : 'Ошибка загрузки'} /> : null; }
+const fieldRules = [{ required: true, message: 'Обязательное поле' }];
+
+const challengeToken = new URLSearchParams(location.hash.slice(1)).get('token') || '';
+if (challengeToken) history.replaceState(null, '', location.pathname);
+function Challenge({ purpose }: { purpose: 'activate' | 'reset' | 'confirm-email' }) {
+  const token = challengeToken;
+  const mutation = useMutation({ mutationFn: (values: { password?: string }) => api('/auth/' + purpose, { token, password: values.password || '' }) });
+  return <Card title={purpose === 'activate' ? 'Активация аккаунта' : purpose === 'reset' ? 'Новый пароль' : 'Подтверждение адреса'}>
+    {mutation.isSuccess ? <><Alert type="success" message="Данные сохранены. Войдите в аккаунт." /><a href="/">Перейти ко входу</a></> :
+      <Form layout="vertical" onFinish={values => mutation.mutate(values as { password: string })}>
+        {purpose !== 'confirm-email' && <Form.Item label="Пароль — от 12 до 128 символов" name="password" rules={[{ required: true, min: 12, max: 128, message: 'Введите пароль от 12 до 128 символов' }]}><Input.Password autoComplete="new-password" /></Form.Item>}
+        <Failure error={mutation.error} /><Button htmlType="submit" type="primary" loading={mutation.isPending}>Подтвердить</Button>
+      </Form>}
+  </Card>;
+}
+function Login({ onLogin }: { onLogin: () => void }) {
+  const [forgot, setForgot] = useState(false);
+  const mutation = useMutation({ mutationFn: async (values: { email: string; password: string }) => {
+    if (forgot) { await api('/auth/forgot-password', { email: values.email }); return; }
+    const result = await api<{ access_token: string }>('/auth/login', values); accessToken = result.access_token; onLogin();
+  } });
+  return <Card title={forgot ? 'Восстановление пароля' : 'Вход в IDP Platform'} style={{ maxWidth: 460, margin: '80px auto' }}>
+    <Form layout="vertical" onFinish={values => mutation.mutate(values as { email: string; password: string })}>
+      <Form.Item name="email" label="Электронная почта" rules={[...fieldRules, { type: 'email', message: 'Введите корректный адрес' }]}><Input autoComplete="username" /></Form.Item>
+      {!forgot && <Form.Item name="password" label="Пароль" rules={fieldRules}><Input.Password autoComplete="current-password" /></Form.Item>}
+      <Failure error={mutation.error} />
+      {forgot && mutation.isSuccess && <Alert type="info" message="Если подтверждённый аккаунт существует, письмо отправлено." />}
+      <Space><Button type="primary" htmlType="submit" loading={mutation.isPending}>{forgot ? 'Отправить ссылку' : 'Войти'}</Button>
+        <Button onClick={() => { setForgot(!forgot); mutation.reset(); }}>{forgot ? 'Вернуться ко входу' : 'Забыли пароль?'}</Button></Space>
+    </Form>
+  </Card>;
+}
+function Profile({ user, onLogout }: { user: Identity; onLogout: () => void }) {
+  const password = useMutation({ mutationFn: (values: unknown) => api('/me/password', values), onSuccess: onLogout });
+  const email = useMutation({ mutationFn: (values: unknown) => api('/me/email', values) });
+  return <Space direction="vertical" style={{ width: '100%' }}>
+    <Card title="Мой профиль"><Typography.Paragraph>{user.full_name}</Typography.Paragraph><Typography.Paragraph>{user.email}</Typography.Paragraph></Card>
+    <Card title="Сменить пароль"><Form layout="vertical" onFinish={v => password.mutate(v)}>
+      <Form.Item name="current_password" label="Текущий пароль" rules={fieldRules}><Input.Password autoComplete="current-password" /></Form.Item>
+      <Form.Item name="password" label="Новый пароль" rules={[{ required: true, min: 12 }]}><Input.Password autoComplete="new-password" /></Form.Item>
+      <Failure error={password.error} /><Button htmlType="submit" loading={password.isPending}>Сохранить и завершить сессии</Button>
+    </Form></Card>
+    <Card title="Изменить электронную почту"><Form layout="vertical" onFinish={v => email.mutate(v)}>
+      <Form.Item name="email" label="Новый адрес" rules={[{ required: true, type: 'email' }]}><Input /></Form.Item>
+      <Form.Item name="password" label="Текущий пароль" rules={fieldRules}><Input.Password autoComplete="current-password" /></Form.Item>
+      <Failure error={email.error} />{email.isSuccess && <Alert type="success" message="На новый адрес отправлена ссылка подтверждения. До подтверждения действует прежний адрес." />}
+      <Button htmlType="submit" loading={email.isPending}>Подтвердить новый адрес</Button>
+    </Form></Card>
+  </Space>;
+}
+function Directory({ user }: { user: Identity }) {
+  const [form] = Form.useForm<EmployeeInput>();
+  const [editing, setEditing] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const [managerSearch, setManagerSearch] = useState('');
+  const employees = useQuery({ queryKey: ['employees', page, pageSize], queryFn: () => api<{ items: Employee[]; total: number }>('/employees?limit='+pageSize+'&offset='+((page-1)*pageSize)) });
+  const managers = useQuery({ queryKey: ['managerOptions', managerSearch], queryFn: () => api<{items: Employee[]}>('/employees?limit=100&q='+encodeURIComponent(managerSearch)) });
+  const departments = useQuery({ queryKey: ['departments'], queryFn: () => api<Department[]>('/departments') });
+  const save = useMutation({ mutationFn: (values: EmployeeInput) => api('/employees' + (editing ? '/' + editing : ''), values, editing ? 'PUT' : 'POST'),
+    onSuccess: async () => { setOpen(false); form.resetFields(); await client.invalidateQueries({ queryKey: ['employees'] }); } });
+  const hr = user.roles.includes('hr_admin');
+  async function edit(id: string) {
+    try {
+      const result = await api<{ profile: EmployeeInput }>('/employees/' + id);
+      setEditing(id); form.setFieldsValue(result.profile); save.reset(); setOpen(true); setLoadError(null);
+    } catch (error) { setLoadError(error); }
+  }
+  return <Card title={hr ? 'Сотрудники' : 'Команда'}>
+    <Failure error={employees.error || departments.error || loadError} />
+    {hr && <Button type="primary" onClick={() => { setEditing(null); form.resetFields(); save.reset(); setOpen(!open); }}>Создать сотрудника</Button>}
+    {open && <Form form={form} layout="vertical" initialValues={{ roles: ['employee'], active: true, position: '' }} onFinish={v => save.mutate(v)}>
+      <Form.Item name="full_name" label="ФИО — Обязательное поле" rules={fieldRules}><Input /></Form.Item>
+      <Form.Item name="email" label="Электронная почта — Обязательное поле" rules={[{ required: true, type: 'email' }]}><Input disabled={!!editing} /></Form.Item>
+      <Form.Item name="position" label="Должность"><Input /></Form.Item>
+      <Form.Item name="department_id" label="Подразделение"><Select allowClear options={departments.data?.map(d => ({ value: d.id, label: d.name }))} /></Form.Item>
+      <Form.Item name="manager_id" label="Руководитель"><Select allowClear showSearch filterOption={false} onSearch={setManagerSearch} options={managers.data?.items.filter(e => e.id !== editing).map(e => ({ value: e.id, label: e.full_name }))} /></Form.Item>
+      <Form.Item name="roles" label="Роли — Обязательное поле" rules={fieldRules}><Select mode="multiple" options={[{ value: 'employee', label: 'Сотрудник' }, { value: 'manager', label: 'Руководитель' }, { value: 'hr_admin', label: 'HR-администратор' }]} /></Form.Item>
+      <Form.Item name="hr_department_id" label="Область HR (пусто — вся организация)"><Select allowClear options={departments.data?.map(d => ({ value: d.id, label: d.name }))} /></Form.Item>
+      <Form.Item name="active" valuePropName="checked"><Checkbox>Активный сотрудник</Checkbox></Form.Item>
+      <Form.Item name="revision" hidden><Input /></Form.Item>
+      <Failure error={save.error} />
+      <Space><Button type="primary" htmlType="submit" loading={save.isPending}>{editing ? 'Сохранить изменения' : 'Создать и отправить активацию'}</Button><Button onClick={() => setOpen(false)}>Отмена</Button></Space>
+    </Form>}
+    <Table<Employee> rowKey="id" loading={employees.isPending} dataSource={employees.data?.items} pagination={{ current: page, pageSize, total: employees.data?.total, pageSizeOptions: [20, 50, 100], showSizeChanger: true, onChange: (nextPage, size) => { setPage(nextPage); setPageSize(size); } }} locale={{ emptyText: 'Сотрудников нет' }} columns={[
+      { title: 'ФИО', dataIndex: 'full_name' }, { title: 'Почта', dataIndex: 'email' }, { title: 'Должность', dataIndex: 'position' },
+      { title: 'Статус', render: (_, row) => row.active ? 'Активен' : 'Заблокирован' },
+      ...(hr ? [{ title: 'Действия', render: (_: unknown, row: Employee) => <Button onClick={() => void edit(row.id)}>Изменить</Button> }] : []),
+    ]} />
+  </Card>;
+}
+function Departments({ canCreate }: { canCreate: boolean }) {
+  const list = useQuery({ queryKey: ['departments'], queryFn: () => api<Department[]>('/departments') });
+  const [form] = Form.useForm();
+  const mutation = useMutation({ mutationFn: (values: unknown) => api('/departments', values), onSuccess: async () => { form.resetFields(); await client.invalidateQueries({ queryKey: ['departments'] }); } });
+  return <Card title="Оргструктура">{canCreate && <Form form={form} layout="vertical" onFinish={v => mutation.mutate(v)}>
+    <Form.Item name="name" label="Название подразделения" rules={fieldRules}><Input /></Form.Item>
+    <Button htmlType="submit" loading={mutation.isPending}>Создать подразделение</Button>
+  </Form>}<Failure error={mutation.error || list.error} /><Table<Department> rowKey="id" loading={list.isPending} dataSource={list.data} columns={[{ title: 'Подразделение', dataIndex: 'name' }]} locale={{ emptyText: 'Подразделений нет' }} /></Card>;
+}
+function Workspace() {
+  const [page, setPage] = useState('profile');
+  const session = useQuery({ queryKey: ['session'], queryFn: async () => {
+    if (!accessToken) { const result = await api<{ access_token: string }>('/auth/refresh', {}); accessToken = result.access_token; }
+    return api<Identity>('/me');
+  } });
+  const logout = async () => { await api('/auth/logout', {}).catch(() => undefined); accessToken = null; client.clear(); location.assign('/'); };
+  if (session.isPending) return <Spin fullscreen tip="Загрузка профиля" />;
+  if (!session.data) return <Login onLogin={() => void client.invalidateQueries({ queryKey: ['session'] })} />;
+  const user = session.data;
+  return <Layout style={{ minHeight: '100vh' }}><Layout.Header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#fff' }}>
+    <Typography.Title level={4} style={{ margin: 0 }}>IDP Platform</Typography.Title><Space><span>{user.full_name}</span><Button onClick={() => void logout()}>Выйти</Button></Space>
+  </Layout.Header><Layout.Content style={{ maxWidth: 1100, width: '100%', margin: '24px auto', padding: 16 }}>
+    <Space style={{ marginBottom: 20 }}><Button onClick={() => setPage('profile')}>Мой профиль</Button>
+      {(user.roles.includes('hr_admin') || user.roles.includes('manager')) && <Button onClick={() => setPage('employees')}>{user.roles.includes('hr_admin') ? 'Сотрудники' : 'Команда'}</Button>}
+      {user.roles.includes('hr_admin') && <Button onClick={() => setPage('departments')}>Оргструктура</Button>}</Space>
+    {page === 'profile' && <Profile user={user} onLogout={() => void logout()} />}
+    {page === 'employees' && <Directory user={user} />}{page === 'departments' && <Departments canCreate={user.hr_department_id === null} />}
+  </Layout.Content></Layout>;
+}
+export function App() {
+  const path = location.pathname.slice(1);
+  return <ConfigProvider locale={ruRU}><QueryClientProvider client={client}>
+    {path === 'activate' || path === 'reset' || path === 'confirm-email' ? <main style={{ maxWidth: 520, margin: '80px auto', padding: 16 }}><Challenge purpose={path} /></main> : <Workspace />}
+  </QueryClientProvider></ConfigProvider>;
+}

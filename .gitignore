@@ -23,3 +23,5 @@ backups/
 test1.csv
 tz_idp.md
 .env.bootstrap
+
+.secrets/

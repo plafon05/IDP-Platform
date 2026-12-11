@@ -1,0 +1,21 @@
+import json,re,time,secrets,os
+import urllib.request
+from pathlib import Path
+os.umask(0o077)
+base="http://localhost:8081"
+for _ in range(60):
+ try:
+  with urllib.request.urlopen("http://localhost:8026/api/v1/messages") as r:data=json.load(r)
+  found=[m for m in data.get("messages",[]) if any(t.get("Address")=="hr@example.test" for t in m.get("To",[]))]
+  if found:break
+ except Exception:pass
+ time.sleep(1)
+else:raise SystemExit("Activation mail not delivered")
+with urllib.request.urlopen("http://localhost:8026/api/v1/message/"+found[0]["ID"]) as r:mail=json.load(r)
+token=re.search(r"token=([A-Za-z0-9_-]+)",mail["Text"]).group(1)
+password=secrets.token_urlsafe(24)
+body=json.dumps({"token":token,"password":password}).encode()
+req=urllib.request.Request(base+"/api/v1/auth/activate",data=body,headers={"Content-Type":"application/json","Origin":base})
+with urllib.request.urlopen(req) as r:assert r.status==204
+p=Path("/tmp/idp-test-credentials.json");p.write_text(json.dumps({"email":"hr@example.test","password":password}));p.chmod(0o600)
+print("HR activation through delivered mail passed; credentials saved privately")

@@ -1,0 +1,870 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"net/mail"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"idp-platform/employee/internal/domain"
+)
+
+type identity struct {
+	AccountID    string   `json:"account_id"`
+	EmployeeID   string   `json:"employee_id"`
+	SessionID    string   `json:"session_id"`
+	Name         string   `json:"full_name"`
+	Email        string   `json:"email"`
+	Roles        []string `json:"roles"`
+	HRDepartment *string  `json:"hr_department_id"`
+	Revision     int64    `json:"auth_revision"`
+}
+type app struct {
+	keyID            string
+	verificationKeys map[string]*rsa.PublicKey
+	ttl              lifetimes
+	db               *pgxpool.Pool
+	key              *rsa.PrivateKey
+	gatewayKey       *rsa.PublicKey
+	origin           string
+	secret           string
+	dummyHash        string
+}
+
+func randomToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+func digest(value string) string { b := sha256.Sum256([]byte(value)); return hex.EncodeToString(b[:]) }
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+func fail(w http.ResponseWriter, r *http.Request, status int, code string) {
+	writeJSON(w, status, map[string]string{"code": code, "message": http.StatusText(status), "correlation_id": r.Header.Get("X-Request-ID")})
+}
+func decode(w http.ResponseWriter, r *http.Request, value any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 65536)
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	if err := d.Decode(value); err != nil {
+		fail(w, r, 400, "INVALID_INPUT")
+		return false
+	}
+	var extra any
+	if err := d.Decode(&extra); err != io.EOF {
+		fail(w, r, 400, "INVALID_INPUT")
+		return false
+	}
+	return true
+}
+func (a *app) service(r *http.Request) bool {
+	return subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Service-Token")), []byte(a.secret)) == 1 && a.secret != ""
+}
+func (a *app) load(ctx context.Context, sub, sid string) (identity, error) {
+	var i identity
+	err := a.db.QueryRow(ctx, `SELECT a.id::text,e.id::text,e.full_name,a.email,e.revision
+ FROM accounts a JOIN employees e ON e.id=a.employee_id JOIN sessions s ON s.account_id=a.id
+ WHERE a.id=$1 AND s.id=$2 AND NOT s.revoked AND s.absolute_expires_at>now() AND e.active AND a.confirmed`, sub, sid).Scan(&i.AccountID, &i.EmployeeID, &i.Name, &i.Email, &i.Revision)
+	if err != nil {
+		return i, err
+	}
+	i.SessionID = sid
+	i.Roles = []string{}
+	rows, err := a.db.Query(ctx, "SELECT role,department_id::text FROM role_assignments WHERE account_id=$1", sub)
+	if err != nil {
+		return i, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var role string
+		var dep *string
+		if err = rows.Scan(&role, &dep); err != nil {
+			return i, err
+		}
+		i.Roles = append(i.Roles, role)
+		if role == "hr_admin" {
+			i.HRDepartment = dep
+		}
+	}
+	return i, rows.Err()
+}
+func has(i identity, role string) bool {
+	for _, v := range i.Roles {
+		if v == role {
+			return true
+		}
+	}
+	return false
+}
+func (a *app) actor(r *http.Request) (identity, error) {
+	if !a.service(r) {
+		return identity{}, errors.New("service denied")
+	}
+	t, err := jwt.Parse(r.Header.Get("X-Actor-Assertion"), func(t *jwt.Token) (any, error) { return a.gatewayKey, nil }, jwt.WithValidMethods([]string{"RS256"}), jwt.WithIssuer("idp-gateway"), jwt.WithAudience("employee"), jwt.WithExpirationRequired())
+	if err != nil {
+		return identity{}, err
+	}
+	c := t.Claims.(jwt.MapClaims)
+	sub, _ := c["sub"].(string)
+	sid, _ := c["sid"].(string)
+	return a.load(r.Context(), sub, sid)
+}
+func (a *app) protected(fn func(http.ResponseWriter, *http.Request, identity)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		i, err := a.actor(r)
+		if err != nil {
+			fail(w, r, 401, "UNAUTHORIZED")
+			return
+		}
+		fn(w, r, i)
+	}
+}
+func (a *app) allowed(ctx context.Context, i identity, employeeID string) bool {
+	if employeeID == i.EmployeeID {
+		return true
+	}
+	var dep *string
+	var manager *string
+	if err := a.db.QueryRow(ctx, "SELECT department_id::text,manager_id::text FROM employees WHERE id=$1", employeeID).Scan(&dep, &manager); err != nil {
+		return false
+	}
+	if has(i, "manager") && manager != nil && *manager == i.EmployeeID {
+		return true
+	}
+	return has(i, "hr_admin") && (i.HRDepartment == nil || dep != nil && *dep == *i.HRDepartment)
+}
+func (a *app) limited(r *http.Request, key string) bool {
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	if a.service(r) {
+		host = r.Header.Get("X-Client-IP")
+	}
+	for _, k := range []string{"ip:" + host, "account:" + digest(strings.ToLower(key))} {
+		var count int
+		err := a.db.QueryRow(r.Context(), `INSERT INTO rate_limits(key,count,expires_at) VALUES($1,1,now()+interval '1 minute')
+ ON CONFLICT(key) DO UPDATE SET count=CASE WHEN rate_limits.expires_at<now() THEN 1 ELSE rate_limits.count+1 END,
+ expires_at=CASE WHEN rate_limits.expires_at<now() THEN now()+interval '1 minute' ELSE rate_limits.expires_at END RETURNING count`, k).Scan(&count)
+		if err != nil || count > 10 {
+			return true
+		}
+	}
+	return false
+}
+func validEmail(email string) bool {
+	parsed, err := mail.ParseAddress(email)
+	return err == nil && parsed.Address == email && len(email) <= 254
+}
+func (a *app) challenge(ctx context.Context, tx pgx.Tx, account, email, purpose, cid string) error {
+	token, err := randomToken()
+	if err != nil {
+		return err
+	}
+	expiry := time.Now().Add(a.ttl.reset)
+	if purpose == "activate" {
+		expiry = time.Now().Add(a.ttl.activation)
+	}
+	if _, err = tx.Exec(ctx, "UPDATE challenges SET used=true WHERE account_id=$1 AND purpose=$2", account, purpose); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, "INSERT INTO challenges(hash,account_id,purpose,target_email,expires_at) VALUES($1,$2,$3,$4,$5)", digest(token), account, purpose, email, expiry); err != nil {
+		return err
+	}
+	path := "/" + purpose + "#token=" + token
+	payload, err := json.Marshal(map[string]any{"recipient": email, "subject": "IDP Platform — подтверждение аккаунта", "body": "Откройте ссылку: " + a.origin + path, "expires_at": expiry})
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO outbox(event_id,event_type,aggregate_id,aggregate_version,schema_version,occurred_at,payload,topic,correlation_id,expires_at)
+ VALUES(gen_random_uuid(),'employee.auth_mail_requested.v1',$1,1,1,now(),$2,'employee.auth-mail',$3,$4)`, account, payload, cid, expiry)
+	return err
+}
+func (a *app) register(mux *http.ServeMux) {
+	mux.HandleFunc("GET /.well-known/jwks.json", func(w http.ResponseWriter, r *http.Request) {
+		keys := []any{}
+		for id, key := range a.verificationKeys {
+			keys = append(keys, map[string]string{"kty": "RSA", "alg": "RS256", "use": "sig", "kid": id, "n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()), "e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes())})
+		}
+		writeJSON(w, 200, map[string]any{"keys": keys})
+	})
+	mux.HandleFunc("POST /internal/v1/auth/context", func(w http.ResponseWriter, r *http.Request) {
+		if !a.service(r) {
+			fail(w, r, 401, "UNAUTHORIZED")
+			return
+		}
+		t, err := jwt.Parse(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), func(t *jwt.Token) (any, error) {
+			kid, _ := t.Header["kid"].(string)
+			key, ok := a.verificationKeys[kid]
+			if !ok {
+				return nil, errors.New("unknown signing key")
+			}
+			return key, nil
+		}, jwt.WithValidMethods([]string{"RS256"}), jwt.WithIssuer("idp-employee"), jwt.WithAudience("idp-api"), jwt.WithExpirationRequired())
+		if err != nil {
+			fail(w, r, 401, "UNAUTHORIZED")
+			return
+		}
+		c := t.Claims.(jwt.MapClaims)
+		sub, _ := c["sub"].(string)
+		sid, _ := c["sid"].(string)
+		i, err := a.load(r.Context(), sub, sid)
+		if err != nil {
+			if !errors.Is(err, pgx.ErrNoRows) {
+				fail(w, r, 503, "UNAVAILABLE")
+				return
+			}
+			fail(w, r, 401, "UNAUTHORIZED")
+			return
+		}
+		writeJSON(w, 200, i)
+	})
+	mux.HandleFunc("POST /api/v1/auth/login", a.login)
+	mux.HandleFunc("POST /api/v1/auth/refresh", a.refresh)
+	mux.HandleFunc("POST /api/v1/auth/logout", a.logout)
+	mux.HandleFunc("POST /api/v1/auth/activate", a.consume)
+	mux.HandleFunc("POST /api/v1/auth/reset", a.consume)
+	mux.HandleFunc("POST /api/v1/auth/confirm-email", a.consume)
+	mux.HandleFunc("POST /api/v1/auth/forgot-password", a.forgot)
+	mux.HandleFunc("GET /api/v1/me", a.protected(func(w http.ResponseWriter, r *http.Request, i identity) { writeJSON(w, 200, i) }))
+	mux.HandleFunc("POST /api/v1/me/password", a.protected(a.password))
+	mux.HandleFunc("POST /api/v1/me/email", a.protected(a.email))
+	mux.HandleFunc("GET /api/v1/employees", a.protected(a.list))
+	mux.HandleFunc("POST /api/v1/employees", a.protected(a.create))
+	mux.HandleFunc("GET /api/v1/employees/{id}", a.protected(a.get))
+	mux.HandleFunc("PUT /api/v1/employees/{id}", a.protected(a.update))
+	mux.HandleFunc("GET /api/v1/departments", a.protected(a.departments))
+	mux.HandleFunc("POST /api/v1/departments", a.protected(a.department))
+}
+func (a *app) issue(w http.ResponseWriter, r *http.Request, tx pgx.Tx, account, sid string) error {
+	refresh, err := randomToken()
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(r.Context(), "INSERT INTO refresh_tokens(hash,session_id,expires_at) VALUES($1,$2,least($3,(SELECT absolute_expires_at FROM sessions WHERE id=$2)))", digest(refresh), sid, time.Now().Add(a.ttl.refresh)); err != nil {
+		return err
+	}
+	jti, err := randomToken()
+	if err != nil {
+		return err
+	}
+	t := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{"iss": "idp-employee", "aud": "idp-api", "sub": account, "sid": sid, "jti": jti, "iat": time.Now().Unix(), "exp": time.Now().Add(a.ttl.access).Unix()})
+	t.Header["kid"] = a.keyID
+	token, err := t.SignedString(a.key)
+	if err != nil {
+		return err
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		return err
+	}
+	http.SetCookie(w, &http.Cookie{Name: "idp_refresh", Value: refresh, Path: "/api/v1/auth", HttpOnly: true, Secure: strings.HasPrefix(a.origin, "https://"), SameSite: http.SameSiteLaxMode, MaxAge: int(a.ttl.refresh.Seconds())})
+	writeJSON(w, 200, map[string]string{"access_token": token})
+	return nil
+}
+func (a *app) login(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if a.limited(r, in.Email) {
+		fail(w, r, 429, "RATE_LIMITED")
+		return
+	}
+	var account, hash string
+	err := a.db.QueryRow(r.Context(), `SELECT a.id::text,a.password_hash FROM accounts a JOIN employees e ON e.id=a.employee_id WHERE a.email=$1 AND a.confirmed AND e.active`, strings.ToLower(strings.TrimSpace(in.Email))).Scan(&account, &hash)
+	if err != nil {
+		_ = domain.VerifyPassword(a.dummyHash, in.Password)
+		fail(w, r, 401, "UNAUTHORIZED")
+		return
+	}
+	if !domain.VerifyPassword(hash, in.Password) {
+		fail(w, r, 401, "UNAUTHORIZED")
+		return
+	}
+	tx, err := a.db.Begin(r.Context())
+	if err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	var currentHash string
+	if err = tx.QueryRow(r.Context(), "SELECT password_hash FROM accounts WHERE id=$1 FOR UPDATE", account).Scan(&currentHash); err != nil || currentHash != hash {
+		fail(w, r, 401, "UNAUTHORIZED")
+		return
+	}
+	var sid string
+	if err = tx.QueryRow(r.Context(), "INSERT INTO sessions(account_id,absolute_expires_at) SELECT a.id,$2::timestamptz FROM accounts a JOIN employees e ON e.id=a.employee_id WHERE a.id=$1 AND e.active RETURNING id::text", account, time.Now().Add(a.ttl.absolute)).Scan(&sid); err != nil {
+		fail(w, r, 401, "UNAUTHORIZED")
+		return
+	}
+	if err = a.issue(w, r, tx, account, sid); err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+	}
+}
+func (a *app) refresh(w http.ResponseWriter, r *http.Request) {
+	cookie, err := r.Cookie("idp_refresh")
+	if err != nil {
+		fail(w, r, 401, "UNAUTHORIZED")
+		return
+	}
+	tx, err := a.db.Begin(r.Context())
+	if err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	var account, sid string
+	var used bool
+	var valid bool
+	err = tx.QueryRow(r.Context(), `SELECT s.account_id::text,s.id::text,t.used,t.expires_at>now() AND s.absolute_expires_at>now() AND NOT s.revoked AND e.active
+ FROM refresh_tokens t JOIN sessions s ON s.id=t.session_id JOIN accounts a ON a.id=s.account_id JOIN employees e ON e.id=a.employee_id
+ WHERE t.hash=$1 FOR UPDATE OF t,s`, digest(cookie.Value)).Scan(&account, &sid, &used, &valid)
+	if err != nil || !valid {
+		fail(w, r, 401, "UNAUTHORIZED")
+		return
+	}
+	if used {
+		if _, err = tx.Exec(r.Context(), "UPDATE sessions SET revoked=true WHERE id=$1", sid); err == nil {
+			err = tx.Commit(r.Context())
+		}
+		fail(w, r, 401, "REFRESH_REUSED")
+		return
+	}
+	if _, err = tx.Exec(r.Context(), "UPDATE refresh_tokens SET used=true WHERE hash=$1", digest(cookie.Value)); err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	if err = a.issue(w, r, tx, account, sid); err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+	}
+}
+func (a *app) logout(w http.ResponseWriter, r *http.Request) {
+	if cookie, err := r.Cookie("idp_refresh"); err == nil {
+		if _, err = a.db.Exec(r.Context(), "UPDATE sessions SET revoked=true WHERE id IN (SELECT session_id FROM refresh_tokens WHERE hash=$1)", digest(cookie.Value)); err != nil {
+			fail(w, r, 503, "UNAVAILABLE")
+			return
+		}
+	}
+	http.SetCookie(w, &http.Cookie{Name: "idp_refresh", Path: "/api/v1/auth", MaxAge: -1, HttpOnly: true, Secure: strings.HasPrefix(a.origin, "https://"), SameSite: http.SameSiteLaxMode})
+	w.WriteHeader(204)
+}
+func (a *app) consume(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Token    string `json:"token"`
+		Password string `json:"password"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	purpose := "activate"
+	if strings.HasSuffix(r.URL.Path, "reset") {
+		purpose = "reset"
+	}
+	if strings.HasSuffix(r.URL.Path, "confirm-email") {
+		purpose = "confirm-email"
+	}
+	if a.limited(r, in.Token) {
+		fail(w, r, 429, "RATE_LIMITED")
+		return
+	}
+	var hash string
+	var err error
+	if purpose != "confirm-email" {
+		hash, err = domain.HashPassword(in.Password)
+		if err != nil {
+			fail(w, r, 400, "INVALID_PASSWORD")
+			return
+		}
+	}
+	tx, err := a.db.Begin(r.Context())
+	if err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	var account, email string
+	err = tx.QueryRow(r.Context(), "UPDATE challenges SET used=true WHERE hash=$1 AND purpose=$2 AND NOT used AND expires_at>now() RETURNING account_id::text,target_email", digest(in.Token), purpose).Scan(&account, &email)
+	if err != nil {
+		fail(w, r, 400, "INVALID_CHALLENGE")
+		return
+	}
+	if purpose == "confirm-email" {
+		var old string
+		err = tx.QueryRow(r.Context(), "SELECT email FROM accounts WHERE id=$1 FOR UPDATE", account).Scan(&old)
+		if err == nil {
+			_, err = tx.Exec(r.Context(), "UPDATE accounts SET email=$2,pending_email=NULL WHERE id=$1 AND pending_email=$2", account, email)
+		}
+		if err == nil {
+			payload, _ := json.Marshal(map[string]any{"recipient": old, "subject": "IDP Platform — адрес изменён", "body": "Подтверждён новый адрес электронной почты.", "expires_at": time.Now().Add(time.Hour)})
+			_, err = tx.Exec(r.Context(), `INSERT INTO outbox(event_id,event_type,aggregate_id,aggregate_version,schema_version,occurred_at,payload,topic,correlation_id,expires_at) VALUES(gen_random_uuid(),'employee.auth_mail_requested.v1',$1,1,1,now(),$2,'employee.auth-mail',$3,now()+interval '1 hour')`, account, payload, r.Header.Get("X-Request-ID"))
+		}
+	} else {
+		_, err = tx.Exec(r.Context(), "UPDATE accounts SET password_hash=$2,confirmed=true WHERE id=$1", account, hash)
+	}
+	if err == nil {
+		_, err = tx.Exec(r.Context(), "UPDATE sessions SET revoked=true WHERE account_id=$1", account)
+	}
+	if err == nil {
+		err = tx.Commit(r.Context())
+	}
+	if err != nil {
+		fail(w, r, 409, "CONFLICT")
+		return
+	}
+	w.WriteHeader(204)
+}
+func (a *app) forgot(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Email string `json:"email"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if a.limited(r, in.Email) {
+		fail(w, r, 429, "RATE_LIMITED")
+		return
+	}
+	tx, err := a.db.Begin(r.Context())
+	if err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	var account, email string
+	err = tx.QueryRow(r.Context(), "SELECT id::text,email FROM accounts WHERE email=$1 AND confirmed", strings.ToLower(in.Email)).Scan(&account, &email)
+	if err == nil {
+		err = a.challenge(r.Context(), tx, account, email, "reset", r.Header.Get("X-Request-ID"))
+		if err == nil {
+			err = tx.Commit(r.Context())
+		}
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	w.WriteHeader(202)
+}
+func (a *app) password(w http.ResponseWriter, r *http.Request, i identity) {
+	var in struct {
+		Current  string `json:"current_password"`
+		Password string `json:"password"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if a.limited(r, i.AccountID) {
+		fail(w, r, 429, "RATE_LIMITED")
+		return
+	}
+	tx, err := a.db.Begin(r.Context())
+	if err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	var old string
+	err = tx.QueryRow(r.Context(), "SELECT password_hash FROM accounts WHERE id=$1 FOR UPDATE", i.AccountID).Scan(&old)
+	if err != nil || !domain.VerifyPassword(old, in.Current) {
+		fail(w, r, 401, "UNAUTHORIZED")
+		return
+	}
+	hash, err := domain.HashPassword(in.Password)
+	if err != nil {
+		fail(w, r, 400, "INVALID_PASSWORD")
+		return
+	}
+	_, err = tx.Exec(r.Context(), "UPDATE accounts SET password_hash=$2 WHERE id=$1", i.AccountID, hash)
+	if err == nil {
+		_, err = tx.Exec(r.Context(), "UPDATE sessions SET revoked=true WHERE account_id=$1", i.AccountID)
+	}
+	if err == nil {
+		err = tx.Commit(r.Context())
+	}
+	if err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	w.WriteHeader(204)
+}
+func (a *app) email(w http.ResponseWriter, r *http.Request, i identity) {
+	var in struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
+	if !validEmail(in.Email) || in.Email == i.Email {
+		fail(w, r, 400, "INVALID_EMAIL")
+		return
+	}
+	if a.limited(r, i.AccountID) {
+		fail(w, r, 429, "RATE_LIMITED")
+		return
+	}
+	tx, err := a.db.Begin(r.Context())
+	if err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	var hash string
+	if err = tx.QueryRow(r.Context(), "SELECT password_hash FROM accounts WHERE id=$1 FOR UPDATE", i.AccountID).Scan(&hash); err != nil || !domain.VerifyPassword(hash, in.Password) {
+		fail(w, r, 401, "UNAUTHORIZED")
+		return
+	}
+	_, err = tx.Exec(r.Context(), "UPDATE accounts SET pending_email=$2 WHERE id=$1", i.AccountID, in.Email)
+	if err == nil {
+		err = a.challenge(r.Context(), tx, i.AccountID, in.Email, "confirm-email", r.Header.Get("X-Request-ID"))
+	}
+	if err == nil {
+		err = tx.Commit(r.Context())
+	}
+	if err != nil {
+		fail(w, r, 409, "CONFLICT")
+		return
+	}
+	w.WriteHeader(202)
+}
+
+type employeeInput struct {
+	Name         string   `json:"full_name"`
+	Email        string   `json:"email"`
+	Department   *string  `json:"department_id"`
+	Manager      *string  `json:"manager_id"`
+	Position     string   `json:"position"`
+	Roles        []string `json:"roles"`
+	HRDepartment *string  `json:"hr_department_id"`
+	Active       bool     `json:"active"`
+	Revision     int64    `json:"revision"`
+}
+
+func (a *app) save(w http.ResponseWriter, r *http.Request, i identity, update bool) {
+	if !has(i, "hr_admin") {
+		fail(w, r, 403, "FORBIDDEN")
+		return
+	}
+	in := employeeInput{Active: true}
+	if !decode(w, r, &in) {
+		return
+	}
+	if len(strings.TrimSpace(in.Name)) == 0 || len(in.Name) > 200 || len(in.Position) > 200 || !validEmail(in.Email) || len(in.Roles) == 0 {
+		fail(w, r, 400, "INVALID_INPUT")
+		return
+	}
+	seen := map[string]bool{}
+	for _, role := range in.Roles {
+		if seen[role] || role != "employee" && role != "manager" && role != "hr_admin" {
+			fail(w, r, 400, "INVALID_ROLE")
+			return
+		}
+		seen[role] = true
+	}
+
+	id := r.PathValue("id")
+	if update && (!a.allowed(r.Context(), i, id)) {
+		fail(w, r, 403, "FORBIDDEN")
+		return
+	}
+	tx, err := a.db.Begin(r.Context())
+	if err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	if _, err = tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(820115)"); err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	err = tx.QueryRow(r.Context(), `SELECT ra.department_id::text FROM role_assignments ra JOIN accounts a ON a.id=ra.account_id JOIN employees e ON e.id=a.employee_id JOIN sessions s ON s.account_id=a.id
+ WHERE a.id=$1 AND ra.role='hr_admin' AND e.active AND NOT s.revoked AND s.id=$2 AND s.absolute_expires_at>now() FOR SHARE OF s,e`, i.AccountID, i.SessionID).Scan(&i.HRDepartment)
+	if err != nil {
+		fail(w, r, 403, "FORBIDDEN")
+		return
+	}
+	if i.HRDepartment != nil && (in.Department == nil || *in.Department != *i.HRDepartment || seen["hr_admin"] && (in.HRDepartment == nil || *in.HRDepartment != *i.HRDepartment)) {
+		fail(w, r, 403, "FORBIDDEN")
+		return
+	}
+	var account string
+	if update {
+		var inScope bool
+		if err = tx.QueryRow(r.Context(), "SELECT ($2::uuid IS NULL OR department_id=$2) FROM employees WHERE id=$1 FOR UPDATE", id, i.HRDepartment).Scan(&inScope); err != nil || !inScope {
+			fail(w, r, 403, "FORBIDDEN")
+			return
+		}
+		if in.Manager != nil {
+			var cycle bool
+			if err = tx.QueryRow(r.Context(), `WITH RECURSIVE ancestors AS (SELECT id,manager_id FROM employees WHERE id=$1 UNION SELECT e.id,e.manager_id FROM employees e JOIN ancestors a ON e.id=a.manager_id) SELECT EXISTS(SELECT 1 FROM ancestors WHERE id=$2)`, *in.Manager, id).Scan(&cycle); err != nil || cycle {
+				fail(w, r, 400, "MANAGER_CYCLE")
+				return
+			}
+		}
+		tag, e := tx.Exec(r.Context(), "UPDATE employees SET full_name=$2,department_id=$3,manager_id=$4,position=$5,active=$6,revision=revision+1 WHERE id=$1 AND revision=$7", id, in.Name, in.Department, in.Manager, in.Position, in.Active, in.Revision)
+		err = e
+		if err == nil && tag.RowsAffected() != 1 {
+			fail(w, r, 409, "VERSION_CONFLICT")
+			return
+		}
+		if err == nil {
+			err = tx.QueryRow(r.Context(), "SELECT id::text FROM accounts WHERE employee_id=$1 AND email=$2", id, strings.ToLower(in.Email)).Scan(&account)
+		}
+		if err == nil {
+			_, err = tx.Exec(r.Context(), "DELETE FROM role_assignments WHERE account_id=$1", account)
+		}
+		if err == nil {
+			_, err = tx.Exec(r.Context(), "UPDATE sessions SET revoked=true WHERE account_id=$1", account)
+		}
+	} else {
+		err = tx.QueryRow(r.Context(), "INSERT INTO employees(full_name,department_id,manager_id,position,active) VALUES($1,$2,$3,$4,$5) RETURNING id::text", in.Name, in.Department, in.Manager, in.Position, in.Active).Scan(&id)
+		if err == nil {
+			err = tx.QueryRow(r.Context(), "INSERT INTO accounts(employee_id,email) VALUES($1,$2) RETURNING id::text", id, strings.ToLower(in.Email)).Scan(&account)
+		}
+		if err == nil {
+			err = a.challenge(r.Context(), tx, account, strings.ToLower(in.Email), "activate", r.Header.Get("X-Request-ID"))
+		}
+	}
+	if err == nil {
+		var revision int64
+		var hire string
+		err = tx.QueryRow(r.Context(), "SELECT revision,hire_id::text FROM employees WHERE id=$1", id).Scan(&revision, &hire)
+		if err == nil {
+			change, marshalErr := json.Marshal(in)
+			err = marshalErr
+			if err == nil {
+				_, err = tx.Exec(r.Context(), "INSERT INTO employee_history(employee_id,actor_id,revision,change) VALUES($1,$2,$3,$4)", id, i.AccountID, revision, change)
+			}
+			eventType := "employee.updated.v1"
+			if !update {
+				eventType = "employee.hired.v1"
+			}
+			eventPayload, marshalErr := json.Marshal(map[string]any{"employee_id": id, "hire_id": hire, "department_id": in.Department, "manager_id": in.Manager, "position": in.Position, "active": in.Active, "auth_revision": revision})
+			if err == nil {
+				err = marshalErr
+			}
+			if err == nil {
+				_, err = tx.Exec(r.Context(), `INSERT INTO outbox(event_id,event_type,aggregate_id,aggregate_version,schema_version,occurred_at,payload,topic,correlation_id) VALUES(gen_random_uuid(),$1,$2,$3,1,now(),$4,'employee.events.v1',$5)`, eventType, id, revision, eventPayload, r.Header.Get("X-Request-ID"))
+			}
+		}
+	}
+	for _, role := range in.Roles {
+		if err != nil {
+			break
+		}
+		var dep *string
+		if role == "hr_admin" {
+			dep = in.HRDepartment
+		}
+		_, err = tx.Exec(r.Context(), "INSERT INTO role_assignments(account_id,role,department_id) VALUES($1,$2,$3)", account, role, dep)
+	}
+	if err == nil {
+		err = tx.Commit(r.Context())
+	}
+	if err != nil {
+		fail(w, r, 409, "CONFLICT")
+		return
+	}
+	writeJSON(w, 200, map[string]string{"id": id})
+}
+func (a *app) create(w http.ResponseWriter, r *http.Request, i identity) { a.save(w, r, i, false) }
+func (a *app) update(w http.ResponseWriter, r *http.Request, i identity) { a.save(w, r, i, true) }
+func (a *app) get(w http.ResponseWriter, r *http.Request, i identity) {
+	id := r.PathValue("id")
+	if !a.allowed(r.Context(), i, id) {
+		fail(w, r, 403, "FORBIDDEN")
+		return
+	}
+	var in employeeInput
+	var employee string
+	err := a.db.QueryRow(r.Context(), "SELECT e.id::text,e.full_name,a.email,e.department_id::text,e.manager_id::text,e.position,e.active,e.revision FROM employees e JOIN accounts a ON a.employee_id=e.id WHERE e.id=$1", id).Scan(&employee, &in.Name, &in.Email, &in.Department, &in.Manager, &in.Position, &in.Active, &in.Revision)
+	if err != nil {
+		fail(w, r, 404, "NOT_FOUND")
+		return
+	}
+	rows, err := a.db.Query(r.Context(), "SELECT role,department_id::text FROM role_assignments WHERE account_id=(SELECT id FROM accounts WHERE employee_id=$1)", id)
+	if err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	defer rows.Close()
+	in.Roles = []string{}
+	for rows.Next() {
+		var role string
+		var dep *string
+		if err = rows.Scan(&role, &dep); err != nil {
+			fail(w, r, 503, "UNAVAILABLE")
+			return
+		}
+		in.Roles = append(in.Roles, role)
+		if role == "hr_admin" {
+			in.HRDepartment = dep
+		}
+	}
+	if rows.Err() != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"id": employee, "profile": in})
+}
+func (a *app) list(w http.ResponseWriter, r *http.Request, i identity) {
+	limit := 50
+	offset := 0
+	if value := r.URL.Query().Get("limit"); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed != 20 && parsed != 50 && parsed != 100 {
+			fail(w, r, 400, "INVALID_PAGINATION")
+			return
+		}
+		limit = parsed
+	}
+	if value := r.URL.Query().Get("offset"); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed < 0 {
+			fail(w, r, 400, "INVALID_PAGINATION")
+			return
+		}
+		offset = parsed
+	}
+	search := r.URL.Query().Get("q")
+	if len(search) > 200 {
+		fail(w, r, 400, "INVALID_INPUT")
+		return
+	}
+	var total int
+	if err := a.db.QueryRow(r.Context(), `SELECT count(*) FROM employees e JOIN accounts a ON a.employee_id=e.id
+ WHERE (e.id=$1 OR ($2 AND e.manager_id=$1) OR ($3 AND ($4::uuid IS NULL OR e.department_id=$4)))
+ AND (e.full_name ILIKE '%'||$5||'%' OR a.email ILIKE '%'||$5||'%')`, i.EmployeeID, has(i, "manager"), has(i, "hr_admin"), i.HRDepartment, search).Scan(&total); err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	rows, err := a.db.Query(r.Context(), `SELECT e.id::text,e.full_name,a.email,e.position,e.active,e.revision
+ FROM employees e JOIN accounts a ON a.employee_id=e.id
+ WHERE (e.id=$1 OR ($2 AND e.manager_id=$1) OR ($3 AND ($4::uuid IS NULL OR e.department_id=$4))) AND (e.full_name ILIKE '%'||$5||'%' OR a.email ILIKE '%'||$5||'%')
+ ORDER BY e.full_name,e.id LIMIT $6 OFFSET $7`, i.EmployeeID, has(i, "manager"), has(i, "hr_admin"), i.HRDepartment, search, limit, offset)
+	if err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	defer rows.Close()
+	result := []any{}
+	for rows.Next() {
+		var id, name, email, position string
+		var active bool
+		var revision int64
+		if err = rows.Scan(&id, &name, &email, &position, &active, &revision); err != nil {
+			fail(w, r, 503, "UNAVAILABLE")
+			return
+		}
+		result = append(result, map[string]any{"id": id, "full_name": name, "email": email, "position": position, "active": active, "revision": revision})
+	}
+	if rows.Err() != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"items": result, "total": total})
+}
+func (a *app) departments(w http.ResponseWriter, r *http.Request, i identity) {
+	rows, err := a.db.Query(r.Context(), "SELECT id::text,name FROM departments WHERE $1::uuid IS NULL OR id=$1 ORDER BY name", i.HRDepartment)
+	if err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	defer rows.Close()
+	result := []any{}
+	for rows.Next() {
+		var id, name string
+		if err = rows.Scan(&id, &name); err != nil {
+			fail(w, r, 503, "UNAVAILABLE")
+			return
+		}
+		result = append(result, map[string]string{"id": id, "name": name})
+	}
+	if rows.Err() != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	writeJSON(w, 200, result)
+}
+func (a *app) department(w http.ResponseWriter, r *http.Request, i identity) {
+	if !has(i, "hr_admin") || i.HRDepartment != nil {
+		fail(w, r, 403, "FORBIDDEN")
+		return
+	}
+	var in struct {
+		Name string `json:"name"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if len(strings.TrimSpace(in.Name)) == 0 || len(in.Name) > 200 {
+		fail(w, r, 400, "INVALID_INPUT")
+		return
+	}
+	var id string
+	if err := a.db.QueryRow(r.Context(), "INSERT INTO departments(name) VALUES($1) RETURNING id::text", in.Name).Scan(&id); err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	writeJSON(w, 201, map[string]string{"id": id})
+}
+func (a *app) bootstrap(ctx context.Context, email, name string) error {
+	if !validEmail(email) || name == "" {
+		return fmt.Errorf("valid bootstrap email and name required")
+	}
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(820114)"); err != nil {
+		return err
+	}
+	var exists bool
+	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM accounts)").Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return errors.New("installation already initialized")
+	}
+	var employee, account string
+	if err = tx.QueryRow(ctx, "INSERT INTO employees(full_name) VALUES($1) RETURNING id::text", name).Scan(&employee); err != nil {
+		return err
+	}
+	if err = tx.QueryRow(ctx, "INSERT INTO accounts(employee_id,email) VALUES($1,$2) RETURNING id::text", employee, strings.ToLower(email)).Scan(&account); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, "INSERT INTO role_assignments(account_id,role) VALUES($1,'employee'),($1,'hr_admin')", account); err != nil {
+		return err
+	}
+	var cid string
+	if err = tx.QueryRow(ctx, "SELECT gen_random_uuid()::text").Scan(&cid); err != nil {
+		return err
+	}
+	if err = a.challenge(ctx, tx, account, email, "activate", cid); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -17,6 +16,7 @@ import (
 func main() {
 	name := os.Getenv("SERVICE_NAME")
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("service", name)
+	slog.SetDefault(logger)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -32,6 +32,8 @@ func main() {
 				notReady(w, r)
 				return
 			}
+			req.Header.Set("X-Request-ID", r.Header.Get("X-Request-ID"))
+			req.Header.Set("X-Service-Token", os.Getenv("INTERNAL_SERVICE_TOKEN"))
 			response, err := client.Do(req)
 			if err != nil {
 				notReady(w, r)
@@ -46,11 +48,11 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{"status": "ok", "service": name})
 	})
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotFound)
-		json.NewEncoder(w).Encode(map[string]string{"code": "NOT_FOUND", "message": "Resource not found", "correlation_id": r.Header.Get("X-Request-ID")})
-	})
+	if err := registerProxy(mux); err != nil {
+		logger.Error("gateway configuration invalid")
+		os.Exit(1)
+	}
+
 	server := &http.Server{Addr: ":8080", Handler: correlation(mux), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
@@ -77,10 +79,14 @@ func correlation(next http.Handler) http.Handler {
 			http.Error(w, "request initialization failed", http.StatusInternalServerError)
 			return
 		}
-		id := hex.EncodeToString(value[:])
+		value[6] = (value[6] & 0x0f) | 0x40
+		value[8] = (value[8] & 0x3f) | 0x80
+		id := fmt.Sprintf("%x-%x-%x-%x-%x", value[0:4], value[4:6], value[6:8], value[8:10], value[10:16])
 		r.Header.Set("X-Request-ID", id)
 		w.Header().Set("X-Request-ID", id)
+		started := time.Now()
 		next.ServeHTTP(w, r)
+		slog.Info("http request", "method", r.Method, "route", r.Pattern, "correlation_id", id, "duration_ms", time.Since(started).Milliseconds())
 	})
 }
 

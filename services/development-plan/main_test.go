@@ -22,7 +22,7 @@ func TestCorrelationReplacesClientIdentity(t *testing.T) {
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, req)
 		id := response.Header().Get("X-Request-ID")
-		if len(id) != 32 || id == first {
+		if len(id) != 36 || id == first {
 			t.Fatal("invalid request identifier")
 		}
 		first = id

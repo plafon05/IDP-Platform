@@ -1,4 +1,4 @@
-\getenv app_password POSTGRES_PASSWORD
+\getenv app_password APP_PASSWORD
 CREATE ROLE notification LOGIN PASSWORD :'app_password';
 GRANT CONNECT ON DATABASE notification TO notification;
 GRANT USAGE ON SCHEMA public TO notification;
