@@ -8,7 +8,7 @@
 
 ```sh
 python3 deploy/bootstrap/configure.py
-docker compose --env-file .env.bootstrap -f compose.bootstrap.yml up --build -d
+docker compose --env-file .env.bootstrap -f docker-compose.yml up --build -d
 curl --fail http://localhost:8081/health/ready
 ```
 
@@ -19,7 +19,7 @@ curl --fail http://localhost:8081/health/ready
 ```sh
 export BOOTSTRAP_HR_EMAIL="hr@example.test"
 export BOOTSTRAP_HR_NAME="Администратор"
-docker compose --env-file .env.bootstrap -f compose.bootstrap.yml exec -T \
+docker compose --env-file .env.bootstrap -f docker-compose.yml exec -T \
   -e BOOTSTRAP_HR_EMAIL -e BOOTSTRAP_HR_NAME employee /server bootstrap
 ```
 
@@ -65,8 +65,8 @@ NODE_PATH=/tmp/idp-browser-tests/node_modules node tests/browser.cjs
 Браузерный тест использует отдельный профиль Chromium и проверяет создание сотрудника, письмо, активацию, вход и запрет чужих данных. В CI эти проверки выполняются на чистом стеке. OpenAPI — contracts/openapi, схемы событий — contracts/events. sqlc 1.29.0 генерируется по sqlc.yaml каждого предметного сервиса.
 
 ```sh
-docker compose --env-file .env.bootstrap -f compose.bootstrap.yml logs --tail=50
-docker compose --env-file .env.bootstrap -f compose.bootstrap.yml down
+docker compose --env-file .env.bootstrap -f docker-compose.yml logs --tail=50
+docker compose --env-file .env.bootstrap -f docker-compose.yml down
 ```
 
-down сохраняет именованные тома. Прототип backend и прежние страницы frontend сохранены как исходный материал. Bootstrap их не запускает. Прежние docker-compose.yml, docker-compose.prod.yml и DEPLOYMENT.md относятся к прототипу. Третий этап ещё не начат.
+down сохраняет именованные тома. Основная конфигурация — docker-compose.yml. Имя проекта idp-bootstrap сохранено для использования существующих томов. Устаревшие конфигурации развёртывания монолита и связанные эксплуатационные скрипты удалены. Исходники backend и прежние страницы frontend остаются материалом для переноса следующих функций. Третий этап ещё не начат.

@@ -30,7 +30,7 @@ jobs:
           done
           git diff --exit-code -- services
       - name: Start foundation
-        run: docker compose --env-file .env.bootstrap -f compose.bootstrap.yml up --build -d
+        run: docker compose --env-file .env.bootstrap -f docker-compose.yml up --build -d
       - name: Test foundation
         env:
           BOOTSTRAP_ENV_FILE: .env.bootstrap
@@ -40,7 +40,7 @@ jobs:
             sleep 2
           done
           python3 tests/bootstrap.py
-          docker compose --env-file .env.bootstrap -f compose.bootstrap.yml exec -T -e BOOTSTRAP_HR_EMAIL=hr@example.test -e BOOTSTRAP_HR_NAME="Тестовый HR" employee /server bootstrap
+          docker compose --env-file .env.bootstrap -f docker-compose.yml exec -T -e BOOTSTRAP_HR_EMAIL=hr@example.test -e BOOTSTRAP_HR_NAME="Тестовый HR" employee /server bootstrap
           python3 tests/activate_installation.py
           npm install --prefix /tmp/idp-browser-tests playwright@1.58.2
           /tmp/idp-browser-tests/node_modules/.bin/playwright install --with-deps chromium
@@ -48,4 +48,4 @@ jobs:
           python3 tests/employee.py
       - name: Stop foundation
         if: always()
-        run: docker compose --env-file .env.bootstrap -f compose.bootstrap.yml down
+        run: docker compose --env-file .env.bootstrap -f docker-compose.yml down

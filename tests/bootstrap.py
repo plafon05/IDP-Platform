@@ -5,7 +5,7 @@ import os
 import urllib.request
 import urllib.error
 
-compose = ["docker", "compose", "--env-file", os.environ.get("BOOTSTRAP_ENV_FILE", ".env.bootstrap"), "-f", "compose.bootstrap.yml"]
+compose = ["docker", "compose", "--env-file", os.environ.get("BOOTSTRAP_ENV_FILE", ".env.bootstrap"), "-f", "docker-compose.yml"]
 services = ["employee", "talent", "development-plan", "notification", "analytics"]
 
 def run(*args, input=None, check=True):

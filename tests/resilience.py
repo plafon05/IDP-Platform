@@ -8,7 +8,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-compose=["docker","compose","--env-file",".env.bootstrap","-f","compose.bootstrap.yml"]
+compose=["docker","compose","--env-file",".env.bootstrap","-f","docker-compose.yml"]
 def run(*args):
     return subprocess.run(compose+list(args),capture_output=True,check=True).stdout.decode()
 def count(query,cid):

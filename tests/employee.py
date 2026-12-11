@@ -189,7 +189,7 @@ scoped.call("/departments",{"name":"Запрещено"},expected=403)
 
 # Check expiration and propagation through Gateway -> Employee -> Kafka -> Notification.
 import subprocess
-compose=["docker","compose","--env-file",".env.bootstrap","-f","compose.bootstrap.yml"]
+compose=["docker","compose","--env-file",".env.bootstrap","-f","docker-compose.yml"]
 def sql(service,query,variables=()):
     command=compose+["exec","-T",service+"-db","psql","-U","postgres","-d",service.replace("-","_"),"-At","-v","ON_ERROR_STOP=1"]
     for name,value in variables:
