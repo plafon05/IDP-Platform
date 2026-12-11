@@ -1,52 +1,50 @@
 # IDP Platform
 
-## О проекте
+Корпоративная платформа развития сотрудников. Архитектура — docs/ARCHITECTURE.md, функциональность — docs/FUNCTIONALITY.md, план — docs/development-plan.md, результаты — docs/implementation-status.md.
 
-IDP Platform — корпоративное веб-приложение для управления индивидуальными планами развития (ИПР) сотрудников. Система рассчитана на организации от 500+ человек и автоматизирует постановку целей развития, отслеживание прогресса, коммуникацию между руководителем и сотрудником, а также аналитику по развитию персонала.
+Реализован инфраструктурный фундамент. Пять независимых Go-сервисов и Go Gateway предоставляют диагностический API. У каждого предметного сервиса собственный PostgreSQL instance, БД и ограниченная роль. Миграции выполняются отдельными заданиями до старта сервиса. Kafka, MinIO и Mailpit работают внутри локального Compose. Прикладная аутентификация начинается на втором этапе.
 
-Три роли с разным уровнем доступа:
+## Локальный запуск
 
-- **Сотрудник** — просматривает свои ИПР, обновляет прогресс задач, оставляет комментарии и самооценку.
-- **Руководитель** — создаёт и ведёт ИПР для своих подчинённых, оценивает выполнение задач, видит аналитику по подразделению.
-- **HR-администратор** — полный доступ: управление пользователями и оргструктурой, справочники, аналитика по всей организации, экспорт отчётов.
+Нужны Docker Desktop / Docker Compose, Go 1.24 и Python 3 для проверок. Скопируйте .env.bootstrap.example в .env.bootstrap и замените placeholders случайными URL-safe значениями, например результатом openssl rand -hex 24. Сохраните этот файл для повторного запуска с теми же томами.
 
-## Основные возможности
-
-- Создание ИПР с целями, задачами развития и целевыми компетенциями; жизненный цикл `draft → active → completed/cancelled`.
-- Задачи развития с прогрессом, приоритетом, тегами, самооценкой сотрудника и оценкой руководителя.
-- Комментарии с Markdown и упоминаниями (@mention) к ИПР и задачам.
-- Дашборды для каждой роли: активные ИПР, просроченные задачи, статистика подразделения, охват ИПР по организации.
-- Аналитика с графиками (по подразделениям, компетенциям, категориям задач) и экспорт отчётов в XLSX/PDF.
-- Управление оргструктурой, справочниками компетенций и шаблонами ИПР.
-- Email-уведомления о ключевых событиях (активация ИПР, дедлайны, комментарии, приглашения) через очередь и отдельный воркер.
-- JWT-аутентификация (Access/Refresh токены), сброс пароля, выход со всех устройств.
-
-## Технологии
-
-**Backend:** Go, Chi, PostgreSQL 16 (pgx/v5), Redis 7, goose (миграции), golang-jwt, zerolog, viper, go-playground/validator, go-mail.
-
-**Frontend:** React 18, TypeScript, Vite, Zustand, TanStack Query, React Router, shadcn/ui (Radix), Tailwind CSS, React Hook Form + Zod, Tiptap, Recharts.
-
-**Инфраструктура:** Docker Compose, Nginx (reverse proxy, SSL termination), MinIO (файловое хранилище), Mailpit (dev-почта), GitHub Actions (CI/CD).
-
-## Архитектура
-
-Классическая трёхзвенная схема:
-
-```
-Browser (React SPA)
-      │ HTTPS / REST API
-Nginx (reverse proxy, SSL, static)
-      │
-Backend (Go, Clean Architecture)
-      │              │
-PostgreSQL         Redis ── Email Worker (SMTP)
+```sh
+docker compose --env-file .env.bootstrap -f compose.bootstrap.yml up --build -d
+curl --fail http://localhost:8081/health/live
+curl --fail http://localhost:8081/health/ready
+docker compose --env-file .env.bootstrap -f compose.bootstrap.yml ps -a
 ```
 
-**Backend** построен по Clean Architecture: `handler → service → repository`, с доменными сущностями в `domain`, DTO для API и зависимостями через интерфейсы (без IoC-контейнеров).
+Gateway доступен на localhost:8081, Mailpit — localhost:8026. Сервисы и хранилища не публикуют порты хоста. Readiness Gateway проверяет все пять сервисов, каждый из которых выполняет аутентифицированный SQL-запрос версии миграции и dirty-флага. Kafka и SMTP не блокируют готовность операций с локальной БД.
 
-**Frontend** организован по Feature-Sliced Design: `app / pages / widgets / features / entities / shared`.
+При первом старте PostgreSQL создаёт ограниченные роли. golang-migrate v4.18.3 применяет базовые схемы outbox и processed_events. kafka-init идемпотентно создаёт четыре топика, storage-init — приватные buckets avatars, attachments и reports. Их успешное завершение видно в ps -a как Exited (0). При повторном запуске сохраняются данные в именованных томах проекта idp-bootstrap.
 
-## Запуск и развёртывание
+```sh
+docker compose --env-file .env.bootstrap -f compose.bootstrap.yml logs --tail=50
+docker compose --env-file .env.bootstrap -f compose.bootstrap.yml down
+```
 
-Инструкции по локальному запуску, production-развёртыванию, CI/CD и backup/restore — в [DEPLOYMENT.md](./DEPLOYMENT.md).
+down сохраняет тома. Конфигурация предназначена для изолированной локальной среды, соединения внутри неё без TLS. Целевые TLS, ACL и реплики описаны в архитектуре и проверяются на отдельном стенде.
+
+## Проверки
+
+```sh
+for service in services/*; do
+  (cd "$service" && go test -race ./... && go vet ./... && go build ./...) || exit 1
+done
+BOOTSTRAP_ENV_FILE=.env.bootstrap python3 tests/bootstrap.py
+```
+
+Интеграционный тест использует исключительно bootstrap-стек. Он проверяет роли и отказ межсервисного доступа к БД, повтор миграций, восстанавливает dump в отдельную restore_check и удаляет только эту тестовую БД. Затем временно останавливает employee-db, ожидает 503 readiness и 200 liveness и запускает БД снова.
+
+sqlc 1.29.0 генерирует код запросов отдельно в каждом сервисе:
+
+```sh
+for service in employee talent development-plan notification analytics; do
+  docker run --rm -v "$PWD:/src" -w "/src/services/$service" sqlc/sqlc:1.29.0 generate || exit 1
+done
+```
+
+OpenAPI диагностического API и формат ошибок — contracts/openapi/foundation.json. Конверт событий и правила повторов — contracts/events. CI foundation.yml повторяет сборку, генерацию и интеграционные проверки. Прикладные payload добавляются вместе с соответствующими сценариями.
+
+Исходные backend/frontend сохранены для переноса пригодных функций. Bootstrap их не запускает. Прежние docker-compose.yml, docker-compose.prod.yml и DEPLOYMENT.md описывают прототип. Пользовательские данные прототипа не переносятся и не удаляются автоматически.
