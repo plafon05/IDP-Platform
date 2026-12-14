@@ -18,18 +18,19 @@ import (
 )
 
 type hrisRecord struct {
-	RecordID      string `json:"record_id"`
-	Target        string `json:"target"`
-	ExternalID    string `json:"external_id"`
-	Version       int64  `json:"version"`
-	Name          string `json:"name"`
-	Email         string `json:"email,omitempty"`
-	Department    string `json:"department_id,omitempty"`
-	Manager       string `json:"manager_id,omitempty"`
-	Position      string `json:"position_code,omitempty"`
-	Qualification string `json:"qualification_code,omitempty"`
-	HireKey       string `json:"hire_key,omitempty"`
-	Employed      *bool  `json:"employed,omitempty"`
+	RecordID         string          `json:"record_id"`
+	Target           string          `json:"target"`
+	ExternalID       string          `json:"external_id"`
+	Version          int64           `json:"version"`
+	Name             string          `json:"name"`
+	Email            string          `json:"email,omitempty"`
+	Department       string          `json:"department_id,omitempty"`
+	ParentDepartment json.RawMessage `json:"parent_department_id,omitempty"`
+	Manager          string          `json:"manager_id,omitempty"`
+	Position         string          `json:"position_code,omitempty"`
+	Qualification    string          `json:"qualification_code,omitempty"`
+	HireKey          string          `json:"hire_key,omitempty"`
+	Employed         *bool           `json:"employed,omitempty"`
 }
 
 type hrisPage struct {
@@ -49,13 +50,24 @@ func (r hrisRecord) valid() bool {
 	}
 	switch r.Target {
 	case "EMPLOYEE":
-		return r.Employed != nil && externalKey(r.HireKey) && externalKey(r.Department) && externalKey(r.Position) && len(r.Position) <= 200 &&
+		return len(r.ParentDepartment) == 0 && r.Employed != nil && externalKey(r.HireKey) && externalKey(r.Department) && externalKey(r.Position) && len(r.Position) <= 200 &&
 			(r.Qualification == "" || externalKey(r.Qualification)) && (r.Manager == "" || externalKey(r.Manager)) &&
 			(r.Email == "" || len(r.Email) <= 254 && validEmail(r.Email))
 	case "ORGANIZATION":
-		return r.Employed == nil && r.HireKey == "" && r.Department == "" && r.Position == "" && r.Qualification == "" && r.Manager == "" && r.Email == ""
+		_, validParent := r.parentDepartment()
+		return validParent && r.Employed == nil && r.HireKey == "" && r.Department == "" && r.Position == "" && r.Qualification == "" && r.Manager == "" && r.Email == ""
 	}
 	return false
+}
+
+// Omission leaves the local relationship unchanged. Explicit null identifies a root.
+func (r hrisRecord) parentDepartment() (*string, bool) {
+	if len(r.ParentDepartment) == 0 {
+		return nil, true
+	}
+	var parent *string
+	err := json.Unmarshal(r.ParentDepartment, &parent)
+	return parent, err == nil && (parent == nil || externalKey(*parent))
 }
 
 type hrisError string

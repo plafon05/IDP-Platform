@@ -982,8 +982,12 @@ func (a *app) department(w http.ResponseWriter, r *http.Request, i identity) {
 		var owned bool
 		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM departments d JOIN external_department_mappings m
  ON m.department_id=d.id JOIN field_source_policies p ON p.source=m.source
- WHERE d.id=$1 AND m.source=$2 AND p.field_group='organization' AND p.owner='HRIS' AND d.name<>$3)`,
-			id, a.hris.source, in.Name).Scan(&owned)
+ WHERE d.id=$1 AND m.source=$2 AND p.field_group='organization' AND p.owner='HRIS'
+ AND (d.name<>$3 OR (d.parent_id IS DISTINCT FROM $4::uuid AND (
+ SELECT payload ? 'parent_department_id' FROM hris_records
+ WHERE source=m.source AND external_id=m.external_id AND target='ORGANIZATION'
+ ORDER BY version DESC,received_at DESC,record_id LIMIT 1))))`,
+			id, a.hris.source, in.Name, in.Parent).Scan(&owned)
 		if err != nil {
 			fail(w, r, 503, "UNAVAILABLE")
 			return

@@ -2410,10 +2410,18 @@
                 },
                 "payload": {
                   "type": "object",
+                  "properties": {
+                    "parent_department_id": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "Parent external ID from an HRIS ORGANIZATION record. Null identifies a root."
+                    }
+                  },
                   "additionalProperties": true
                 },
                 "detail": {
                   "type": "object",
+                  "description": "Includes DEPARTMENT_PARENT_MAPPING_REQUIRED for an unresolved parent and DEPARTMENT_CYCLE for a cyclic relationship.",
                   "additionalProperties": true
                 },
                 "received_at": {

@@ -36,7 +36,11 @@ func (h *HRISImportService) dispatch(ctx context.Context, tx pgx.Tx, r hrisRecor
 	if r.Target == "ORGANIZATION" {
 		strategy = OrganizationDispatchStrategy{}
 	}
-	return strategy.Dispatch(ctx, tx, h.source, r, options)
+	outcome, err := strategy.Dispatch(ctx, tx, h.source, r, options)
+	if r.Target == "ORGANIZATION" && options.create && outcome.Status == "conflict" {
+		outcome.Detail["create_requested"] = true
+	}
+	return outcome, err
 }
 
 func (h *HRISImportService) ApplyDataUseCase(ctx context.Context, conn *pgxpool.Conn, page hrisPage, cursor, operation string) error {
@@ -48,7 +52,9 @@ func (h *HRISImportService) ApplyDataUseCase(ctx context.Context, conn *pgxpool.
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(820115)"); err != nil {
 		return err
 	}
+	organizations := false
 	for _, r := range page.Records {
+		organizations = organizations || r.Target == "ORGANIZATION"
 		payload, err := json.Marshal(r)
 		if err != nil {
 			return err
@@ -92,6 +98,11 @@ func (h *HRISImportService) ApplyDataUseCase(ctx context.Context, conn *pgxpool.
 			return err
 		}
 	}
+	if organizations || page.More != nil && !*page.More {
+		if err = h.retryDepartments(ctx, tx, operation); err != nil {
+			return err
+		}
+	}
 	next := page.Next
 	if next == "" {
 		next = cursor
@@ -111,7 +122,7 @@ func (h *HRISImportService) saveReview(ctx context.Context, tx pgx.Tx, r hrisRec
  WHERE source=$1 AND record_id=$2`, h.source, r.RecordID, outcome.Status, detail, actor); err != nil {
 		return err
 	}
-	if outcome.Status != "applied" && outcome.Status != "difference" {
+	if outcome.Status != "applied" && outcome.Status != "difference" && !(r.Target == "ORGANIZATION" && outcome.Status == "conflict") {
 		return nil
 	}
 	_, err = tx.Exec(ctx, `UPDATE hris_records SET status='obsolete' WHERE source=$1 AND target=$2 AND external_id=$3
@@ -137,46 +148,130 @@ func owners(ctx context.Context, tx pgx.Tx, source string) (map[string]bool, err
 	return result, rows.Err()
 }
 
+// Retry recorded organizational dependencies after a page or an explicit mapping change.
+func (h *HRISImportService) retryDepartments(ctx context.Context, tx pgx.Tx, operation string) error {
+	for {
+		rows, err := tx.Query(ctx, `SELECT r.payload,COALESCE(r.detail->>'create_requested'='true',false)
+ FROM hris_records r
+ LEFT JOIN external_department_mappings own ON own.source=r.source AND own.external_id=r.external_id
+ LEFT JOIN external_department_mappings parent ON parent.source=r.source
+  AND parent.external_id=r.payload->>'parent_department_id'
+ WHERE r.source=$1 AND r.target='ORGANIZATION' AND r.status='conflict'
+  AND r.payload ? 'parent_department_id'
+  AND (own.department_id IS NOT NULL OR r.detail->>'create_requested'='true')
+  AND (r.payload->>'parent_department_id' IS NULL OR parent.department_id IS NOT NULL
+   OR r.detail->>'code'='DEPARTMENT_MAPPING_REQUIRED')
+ ORDER BY r.version DESC,r.external_id,r.record_id`, h.source)
+		if err != nil {
+			return err
+		}
+		type pendingDepartment struct {
+			Payload []byte
+			Create  bool
+		}
+		pending, err := pgx.CollectRows(rows, pgx.RowToStructByPos[pendingDepartment])
+		if err != nil {
+			return err
+		}
+		progress := false
+		for _, item := range pending {
+			var record hrisRecord
+			if err = json.Unmarshal(item.Payload, &record); err != nil {
+				return err
+			}
+			outcome, err := h.dispatch(ctx, tx, record, applyOptions{create: item.Create, operation: operation})
+			if err != nil {
+				return err
+			}
+			if err = h.saveReview(ctx, tx, record, outcome, nil); err != nil {
+				return err
+			}
+			progress = progress || outcome.Status != "conflict"
+		}
+		if !progress {
+			return nil
+		}
+	}
+}
+
 func (OrganizationDispatchStrategy) Dispatch(ctx context.Context, tx pgx.Tx, source string, r hrisRecord, options applyOptions) (review, error) {
+	var newer bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM hris_records
+ WHERE source=$1 AND target='ORGANIZATION' AND external_id=$2 AND version>$3)`,
+		source, r.ExternalID, r.Version).Scan(&newer)
+	if err != nil {
+		return review{}, err
+	}
+	if newer {
+		return outdated(), nil
+	}
+
 	var id, name string
 	var parent *string
-	var version, revision int64
-	err := tx.QueryRow(ctx, `SELECT m.department_id::text,m.last_version,d.name,d.parent_id::text FROM external_department_mappings m
- JOIN departments d ON d.id=m.department_id WHERE m.source=$1 AND m.external_id=$2`, source, r.ExternalID).Scan(&id, &version, &name, &parent)
+	var version, currentRevision int64
+	err = tx.QueryRow(ctx, `SELECT m.department_id::text,m.last_version,d.name,d.parent_id::text,d.revision FROM external_department_mappings m
+ JOIN departments d ON d.id=m.department_id WHERE m.source=$1 AND m.external_id=$2`,
+		source, r.ExternalID).Scan(&id, &version, &name, &parent, &currentRevision)
+	creating := errors.Is(err, pgx.ErrNoRows)
 	switch {
-	case errors.Is(err, pgx.ErrNoRows):
+	case creating:
 		if !options.create {
 			return conflict("DEPARTMENT_MAPPING_REQUIRED"), nil
 		}
-		if err = tx.QueryRow(ctx, "INSERT INTO departments(name) VALUES($1) RETURNING id::text,revision", r.Name).Scan(&id, &revision); err != nil {
-			return review{}, err
-		}
-		if _, err = tx.Exec(ctx, "INSERT INTO external_department_mappings(source,external_id,department_id) VALUES($1,$2,$3)", source, r.ExternalID, id); err != nil {
-			return review{}, err
-		}
-		name = r.Name
 	case err != nil:
 		return review{}, err
 	case version >= r.Version && (version > r.Version || options.actor == nil):
 		return outdated(), nil
 	}
-	policy, err := owners(ctx, tx, source)
-	if err != nil {
-		return review{}, err
+	externalParent, valid := r.parentDepartment()
+	if !valid {
+		return review{}, hrisError("HRIS_INVALID_RECORD")
 	}
-	result := applied()
-	if name != r.Name {
-		result.Detail["name"] = map[string]any{"local": name, "external": r.Name, "owner": chooseOwner(policy["organization"])}
-		if policy["organization"] {
-			if err = tx.QueryRow(ctx, "UPDATE departments SET name=$2,revision=revision+1 WHERE id=$1 RETURNING revision", id, r.Name).Scan(&revision); err != nil {
-				return review{}, err
-			}
-		} else {
-			result.Status = "difference"
+	var incomingParent *string
+	if externalParent != nil {
+		if *externalParent == r.ExternalID {
+			return conflict("DEPARTMENT_CYCLE"), nil
+		}
+		err = tx.QueryRow(ctx, "SELECT department_id::text FROM external_department_mappings WHERE source=$1 AND external_id=$2",
+			source, *externalParent).Scan(&incomingParent)
+		if errors.Is(err, pgx.ErrNoRows) {
+			outcome := conflict("DEPARTMENT_PARENT_MAPPING_REQUIRED")
+			outcome.Detail["external_parent_id"] = *externalParent
+			return outcome, nil
+		}
+		if err != nil {
+			return review{}, err
 		}
 	}
-	if revision > 0 {
-		payload := map[string]any{"department_id": id, "name": r.Name, "revision": revision, "parent_id": parent}
+	result := applied()
+	nextName, nextParent := r.Name, incomingParent
+	if !creating {
+		policy, err := owners(ctx, tx, source)
+		if err != nil {
+			return review{}, err
+		}
+		nextName = reconcile(&result, "name", name, r.Name, policy["organization"])
+		nextParent = parent
+		if len(r.ParentDepartment) > 0 {
+			nextParent = reconcile(&result, "parent_id", parent, incomingParent, policy["organization"])
+		}
+	}
+	if creating || nextName != name || !reflect.DeepEqual(parent, nextParent) {
+		var revision int64
+		id, revision, err = changeDepartment(ctx, tx, id, nextName, nextParent, currentRevision)
+		if errors.Is(err, errDepartmentCycle) {
+			return conflict("DEPARTMENT_CYCLE"), nil
+		}
+		if err != nil {
+			return review{}, err
+		}
+		if creating {
+			if _, err = tx.Exec(ctx, "INSERT INTO external_department_mappings(source,external_id,department_id) VALUES($1,$2,$3)",
+				source, r.ExternalID, id); err != nil {
+				return review{}, err
+			}
+		}
+		payload := map[string]any{"department_id": id, "name": nextName, "revision": revision, "parent_id": nextParent}
 		if err = personnelEvent(ctx, tx, "employee.organization_changed.v1", id, revision, payload, options.operation); err != nil {
 			return review{}, err
 		}

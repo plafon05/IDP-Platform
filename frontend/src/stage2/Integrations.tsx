@@ -11,7 +11,7 @@ type Review = {
   status: 'conflict' | 'difference';
   payload: {
     target: 'EMPLOYEE' | 'ORGANIZATION';
-    name: string; email?: string; department_id?: string; manager_id?: string;
+    name: string; email?: string; department_id?: string; manager_id?: string; parent_department_id?: string | null;
     position_code?: string; qualification_code?: string;
   };
   detail: Record<string, unknown>;
@@ -38,6 +38,8 @@ const reasons: Record<string, string> = {
   HIRE_KEY_REUSED: 'HRIS повторно использовала идентификатор прежнего приёма',
   NEW_HIRE_DATA_REQUIRED: 'Для создания требуется действующий приём и кадровый email',
   EMAIL_ALREADY_USED: 'Email уже привязан к аккаунту. Проверьте, можно ли сопоставить существующего сотрудника',
+  DEPARTMENT_PARENT_MAPPING_REQUIRED: 'Ожидается сопоставление вышестоящего подразделения',
+  DEPARTMENT_CYCLE: 'Связь образует цикл в оргструктуре',
   MANAGER_CYCLE: 'Назначение руководителя образует цикл',
   HRIS_TIMEOUT: 'HRIS не ответила вовремя',
   HRIS_STORAGE: 'Ошибка сохранения кадровых данных',
@@ -46,7 +48,7 @@ const reasons: Record<string, string> = {
   HRIS_INVALID_RECORD: 'Кадровая запись не соответствует контракту',
 };
 const fieldLabels: Record<string, string> = {
-  name: 'Название подразделения', full_name: 'ФИО', department_id: 'Подразделение',
+  name: 'Название подразделения', parent_id: 'Вышестоящее подразделение', full_name: 'ФИО', department_id: 'Подразделение',
   manager_id: 'Руководитель', position: 'Должность', position_profile_id: 'Профиль должности',
   employment: 'Трудоустройство', email: 'Электронная почта',
 };
@@ -133,6 +135,7 @@ export function Integrations({ request }: { request: Request }) {
             { title: 'Запись HRIS', render: (_, row) => <Space direction="vertical" size={0}>
               <span>{row.payload.name}</span><Typography.Text copyable>{row.external_id}</Typography.Text>
               {row.payload.department_id && <small>Подразделение {row.payload.department_id}</small>}
+              {row.payload.parent_department_id !== undefined && <small>Родитель HRIS: {row.payload.parent_department_id ?? 'корневое подразделение'}</small>}
               {row.payload.manager_id && <small>Руководитель {row.payload.manager_id}</small>}
               {row.payload.position_code && <small>Должность {row.payload.position_code} {row.payload.qualification_code}</small>}
             </Space> },

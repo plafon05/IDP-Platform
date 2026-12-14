@@ -170,6 +170,9 @@ func (a *app) applyIntegrationAction(ctx context.Context, tx pgx.Tx, in integrat
 		if err == nil && tag.RowsAffected() == 0 {
 			err = pgx.ErrNoRows
 		}
+		if err == nil && in.Action == "bind-department" {
+			err = a.hris.retryDepartments(ctx, tx, operation)
+		}
 	case "map-position":
 		if !externalKey(in.Position) || len(in.Position) > 200 || in.Qualification != "" && !externalKey(in.Qualification) || !uuidField(in.InternalID) {
 			return nil, errIntegrationInput
@@ -224,8 +227,9 @@ func (a *app) applyIntegrationAction(ctx context.Context, tx pgx.Tx, in integrat
 		}
 		var payload []byte
 		var status string
-		err = tx.QueryRow(ctx, `SELECT payload,status FROM hris_records WHERE source=$1 AND record_id=$2
-  AND status IN ('conflict','difference') FOR UPDATE`, source, in.RecordID).Scan(&payload, &status)
+		var createRequested bool
+		err = tx.QueryRow(ctx, `SELECT payload,status,COALESCE(detail->>'create_requested'='true',false) FROM hris_records WHERE source=$1 AND record_id=$2
+  AND status IN ('conflict','difference') FOR UPDATE`, source, in.RecordID).Scan(&payload, &status, &createRequested)
 		if err != nil {
 			return nil, err
 		}
@@ -241,11 +245,14 @@ func (a *app) applyIntegrationAction(ctx context.Context, tx pgx.Tx, in integrat
 			_, err = tx.Exec(ctx, "UPDATE hris_records SET status='resolved',resolved_by=$3 WHERE source=$1 AND record_id=$2", source, record.RecordID, actor)
 			return map[string]any{"status": "resolved"}, err
 		}
-		outcome, err = a.hris.dispatch(ctx, tx, record, applyOptions{create: in.Action == "create-record", actor: &actor, operation: operation})
+		outcome, err = a.hris.dispatch(ctx, tx, record, applyOptions{create: in.Action == "create-record" || createRequested, actor: &actor, operation: operation})
 		if err != nil {
 			return nil, err
 		}
 		err = a.hris.saveReview(ctx, tx, record, outcome, &actor)
+		if err == nil && record.Target == "ORGANIZATION" && outcome.Status != "conflict" {
+			err = a.hris.retryDepartments(ctx, tx, operation)
+		}
 		return map[string]any{"status": outcome.Status, "detail": outcome.Detail}, err
 	default:
 		return nil, errIntegrationInput

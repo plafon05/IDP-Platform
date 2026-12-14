@@ -29,11 +29,11 @@
       "Key":{"type":"string","minLength":1,"maxLength":255},
       "Record":{
         "type":"object",
-        "description":"A complete snapshot. record_id is immutable across delivery attempts. version increases for each (target, external_id). Dependencies should precede referenced employee records.",
+        "description":"A complete snapshot. record_id is immutable across delivery attempts. version increases for each (target, external_id). Parent departments can arrive before or after their children. Dependencies should precede referenced employee records.",
         "required":["record_id","target","external_id","version","name"],
         "oneOf":[
           {"properties":{"target":{"type":"string","enum":["ORGANIZATION"]}}},
-          {"properties":{"target":{"type":"string","enum":["EMPLOYEE"]}},"required":["department_id","position_code","hire_key","employed"]}
+          {"properties":{"target":{"type":"string","enum":["EMPLOYEE"]}},"required":["department_id","position_code","hire_key","employed"],"not":{"required":["parent_department_id"]}}
         ],
         "properties":{
           "record_id":{"$ref":"#/components/schemas/Key"},
@@ -43,6 +43,7 @@
           "name":{"type":"string","minLength":1,"maxLength":200},
           "email":{"type":"string","format":"email","maxLength":254},
           "department_id":{"$ref":"#/components/schemas/Key"},
+          "parent_department_id":{"type":"string","nullable":true,"minLength":1,"maxLength":255,"description":"ORGANIZATION only. Nonempty external ID in the same source identifies the parent. Null identifies a root. Omission preserves the local relationship, including when the source does not supply hierarchy data."},
           "manager_id":{"type":"string","maxLength":255,"description":"Missing or empty means no direct manager."},
           "position_code":{"type":"string","minLength":1,"maxLength":200},
           "qualification_code":{"type":"string","maxLength":255,"description":"Missing or empty means no separate qualification code."},
