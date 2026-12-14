@@ -84,6 +84,8 @@ async function browserCheck(address, secret, departmentName, positionName, emplo
 }
 
 async function main() {
+  const readiness = await fetch(origin + '/health/ready');
+  assert.equal(readiness.status, 200, 'Compose is not ready');
   const hrPassword = process.env.STAGE41_HR_PASSWORD || password;
   if (!process.env.STAGE41_HR_PASSWORD || process.env.STAGE41_ACTIVATE === '1') await activate(email, hrPassword);
   const hr = await login(email, hrPassword);

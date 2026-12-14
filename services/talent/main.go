@@ -49,7 +49,7 @@ func main() {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		state, err := postgres.New(pool).MigrationState(ctx)
-		if err != nil || state.Dirty || state.Version != 2 || (!bus.ready.Load() || !bus.snapshot.Load()) {
+		if err != nil || state.Dirty || state.Version != 3 || (!bus.ready.Load() || !bus.snapshot.Load()) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			json.NewEncoder(w).Encode(map[string]string{"code": "NOT_READY", "message": "Required Talent dependency unavailable", "correlation_id": r.Header.Get("X-Request-ID")})
