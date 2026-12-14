@@ -15,7 +15,7 @@ export type Gap = Requirement & {
 export type PositionReport = ProfileRef & { name: string; gap: Gap[] };
 export type TalentProfile = {
   employee_id: string;
-  personnel: { position: string; department: string | null; synced_at: string; mapping: 'matched' | 'unassigned' | 'unknown' };
+  personnel: { position: string; position_id: string | null; department: string | null; synced_at: string; mapping: 'matched' | 'unassigned' | 'unknown' };
   current: PositionReport | null; target: PositionReport | null; goal_revision: number;
   transitions: (ProfileRef & { name: string; description: string })[];
   can_self: boolean; can_assess: boolean;
@@ -30,3 +30,5 @@ export const talentPath = '/talent';
 export const catalogKey = ['talent', 'catalog'];
 export const catalogPath = talentPath + '/catalog';
 export const required = [{ required: true, message: 'Обязательное поле' }];
+
+export type CareerGoal = ProfileRef & { id: string; revision: number; name: string; started_at: string; ended_at: string | null };

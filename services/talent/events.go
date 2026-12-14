@@ -41,15 +41,17 @@ type personnel struct {
 	Department *string `json:"department_id"`
 	Manager    *string `json:"manager_id"`
 	Position   *string `json:"position"`
+	PositionID *string `json:"position_id"`
 	Profile    *string `json:"position_profile_id"`
 	Active     *bool   `json:"active"`
 	Revision   int64   `json:"auth_revision"`
 }
 
 type department struct {
-	ID       string `json:"department_id"`
-	Name     string `json:"name"`
-	Revision int64  `json:"revision"`
+	ID       string  `json:"department_id"`
+	Name     string  `json:"name"`
+	ParentID *string `json:"parent_id"`
+	Revision int64   `json:"revision"`
 }
 
 func optionalUUID(id *string) bool {
@@ -58,21 +60,21 @@ func optionalUUID(id *string) bool {
 
 func putPersonnel(ctx context.Context, tx pgx.Tx, p personnel) error {
 	if !uuid(p.ID) || !uuid(p.HireID) || !optionalUUID(p.Department) || !optionalUUID(p.Manager) ||
-		!optionalUUID(p.Profile) || p.Position == nil || len([]rune(*p.Position)) > 200 || p.Active == nil || p.Revision < 1 {
+		!optionalUUID(p.Profile) || !optionalUUID(p.PositionID) || p.Position == nil || len([]rune(*p.Position)) > 200 || p.Active == nil || p.Revision < 1 {
 		return errInput
 	}
 	return postgres.New(tx).PutPersonnel(ctx, postgres.PutPersonnelParams{
 		EmployeeID: p.ID, HireID: p.HireID, DepartmentID: p.Department, ManagerID: p.Manager,
-		Position: *p.Position, ProfileID: p.Profile, Active: *p.Active, Revision: p.Revision,
+		Position: *p.Position, PositionID: p.PositionID, ProfileID: p.Profile, Active: *p.Active, Revision: p.Revision,
 	})
 }
 
 func putDepartment(ctx context.Context, tx pgx.Tx, d department) error {
-	if !uuid(d.ID) || !textValid(d.Name, 200) || d.Revision < 1 {
+	if !uuid(d.ID) || !optionalUUID(d.ParentID) || d.ParentID != nil && *d.ParentID == d.ID || !textValid(d.Name, 200) || d.Revision < 1 {
 		return errInput
 	}
 	return postgres.New(tx).PutDepartment(ctx, postgres.PutDepartmentParams{
-		DepartmentID: d.ID, Name: d.Name, Revision: d.Revision,
+		DepartmentID: d.ID, Name: d.Name, Revision: d.Revision, ParentID: d.ParentID,
 	})
 }
 

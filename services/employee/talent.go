@@ -86,11 +86,11 @@ func (a *app) talentSnapshot(w http.ResponseWriter, r *http.Request) {
 	switch r.PathValue("kind") {
 	case "personnel":
 		query = `SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY employee_id),'[]') FROM (
- SELECT id AS employee_id,hire_id,department_id,manager_id,position,position_profile_id,(active AND hris_employed) AS active,
+ SELECT id AS employee_id,hire_id,department_id,manager_id,position,position_id,position_profile_id,(active AND hris_employed) AS active,
  revision AS auth_revision FROM employees WHERE ($1::uuid IS NULL OR id>$1) ORDER BY id LIMIT 200) p`
 	case "departments":
 		query = `SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY department_id),'[]') FROM (
- SELECT id AS department_id,name,revision FROM departments WHERE ($1::uuid IS NULL OR id>$1) ORDER BY id LIMIT 200) p`
+ SELECT id AS department_id,name,revision,parent_id FROM departments WHERE ($1::uuid IS NULL OR id>$1) ORDER BY id LIMIT 200) p`
 	default:
 		fail(w, r, 404, "NOT_FOUND")
 		return

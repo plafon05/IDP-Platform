@@ -20,6 +20,7 @@ type positionReport struct {
 
 type employeePosition struct {
 	Position   string      `json:"position"`
+	PositionID *string     `json:"position_id"`
 	Department *string     `json:"department"`
 	SyncedAt   time.Time   `json:"synced_at"`
 	Mapping    string      `json:"mapping"`
@@ -31,13 +32,13 @@ func loadPosition(ctx context.Context, tx pgx.Tx, employee string, revision int6
 	var assigned, matched *string
 	var version *int
 	var projectionRevision int64
-	query := `SELECT e.position,d.name,e.synced_at,e.profile_id::text,p.id::text,p.version,e.revision
+	query := `SELECT e.position,e.position_id::text,d.name,e.synced_at,e.profile_id::text,p.id::text,p.version,e.revision
  FROM employee_projection e LEFT JOIN department_projection d ON d.department_id=e.department_id
  LEFT JOIN position_profiles p ON p.id=e.profile_id WHERE e.employee_id=$1`
 	if lock {
 		query += " FOR UPDATE OF e"
 	}
-	err := tx.QueryRow(ctx, query, employee).Scan(&result.Position, &result.Department, &result.SyncedAt,
+	err := tx.QueryRow(ctx, query, employee).Scan(&result.Position, &result.PositionID, &result.Department, &result.SyncedAt,
 		&assigned, &matched, &version, &projectionRevision)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && projectionRevision != revision {
 		return result, errProjection
@@ -60,7 +61,7 @@ func loadPosition(ctx context.Context, tx pgx.Tx, employee string, revision int6
 func loadGoal(ctx context.Context, tx pgx.Tx, employee string) (*versionRef, int64, error) {
 	var ref versionRef
 	var revision int64
-	err := tx.QueryRow(ctx, "SELECT profile_id::text,version,revision FROM career_goals WHERE employee_id=$1", employee).
+	err := tx.QueryRow(ctx, "SELECT profile_id::text,version,revision FROM career_goals WHERE employee_id=$1 AND ended_at IS NULL", employee).
 		Scan(&ref.ProfileID, &ref.Version, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, 0, nil
@@ -236,14 +237,25 @@ func (a *app) saveGoal(w http.ResponseWriter, r *http.Request, allowed access) {
 		err = errConflict
 	}
 	var id string
+	var previous *string
+	var started time.Time
 	if err == nil {
-		err = tx.QueryRow(ctx, `INSERT INTO career_goals(employee_id,profile_id,version) VALUES($1,$2,$3)
- ON CONFLICT(employee_id) DO UPDATE SET profile_id=excluded.profile_id,version=excluded.version,
- revision=career_goals.revision+1,updated_at=clock_timestamp() RETURNING id::text,revision`, employee, in.ProfileID, version).Scan(&id, &revision)
+		err = tx.QueryRow(ctx, `SELECT GREATEST(clock_timestamp(),max(started_at)+interval '1 microsecond')
+ FROM career_goals WHERE employee_id=$1`, employee).Scan(&started)
+	}
+	if err == nil && current != nil {
+		err = tx.QueryRow(ctx, `UPDATE career_goals SET ended_at=$2 WHERE employee_id=$1 AND ended_at IS NULL
+ RETURNING id::text`, employee, started).Scan(&previous)
 	}
 	if err == nil {
-		err = enqueue(ctx, tx, r, "talent.career_goal_changed.v1", id, revision, map[string]any{
+		revision++
+		err = tx.QueryRow(ctx, `INSERT INTO career_goals(employee_id,profile_id,version,revision,started_at)
+ VALUES($1,$2,$3,$4,$5) RETURNING id::text`, employee, in.ProfileID, version, revision, started).Scan(&id)
+	}
+	if err == nil {
+		err = enqueue(ctx, tx, r, "talent.career_goal_changed.v2", employee, revision, map[string]any{
 			"employee_id": employee, "profile_id": in.ProfileID, "version": version, "author_id": allowed.ActorID,
+			"goal_id": id, "previous_goal_id": previous, "started_at": started,
 		})
 	}
 	if err == nil {
@@ -254,4 +266,27 @@ func (a *app) saveGoal(w http.ResponseWriter, r *http.Request, allowed access) {
 		return
 	}
 	w.WriteHeader(204)
+}
+
+func (a *app) careerGoalHistory(w http.ResponseWriter, r *http.Request, _ access) {
+	var before *int64
+	if cursor := r.URL.Query().Get("before"); cursor != "" {
+		revision, err := strconv.ParseInt(cursor, 10, 64)
+		if err != nil || revision < 1 {
+			problem(w, r, errInput)
+			return
+		}
+		before = &revision
+	}
+	var data json.RawMessage
+	err := a.db.QueryRow(r.Context(), `SELECT COALESCE(jsonb_agg(to_jsonb(g) ORDER BY revision DESC),'[]') FROM (
+ SELECT g.id,g.profile_id,g.version,g.revision,g.started_at,g.ended_at,p.name
+ FROM career_goals g JOIN position_profiles p ON p.id=g.profile_id
+ WHERE g.employee_id=$1 AND ($2::bigint IS NULL OR g.revision<$2)
+ ORDER BY g.revision DESC LIMIT 50) g`, r.PathValue("employee"), before).Scan(&data)
+	if err != nil {
+		problem(w, r, err)
+		return
+	}
+	respond(w, 200, data)
 }

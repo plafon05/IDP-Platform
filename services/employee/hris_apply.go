@@ -139,9 +139,10 @@ func owners(ctx context.Context, tx pgx.Tx, source string) (map[string]bool, err
 
 func (OrganizationDispatchStrategy) Dispatch(ctx context.Context, tx pgx.Tx, source string, r hrisRecord, options applyOptions) (review, error) {
 	var id, name string
+	var parent *string
 	var version, revision int64
-	err := tx.QueryRow(ctx, `SELECT m.department_id::text,m.last_version,d.name FROM external_department_mappings m
- JOIN departments d ON d.id=m.department_id WHERE m.source=$1 AND m.external_id=$2`, source, r.ExternalID).Scan(&id, &version, &name)
+	err := tx.QueryRow(ctx, `SELECT m.department_id::text,m.last_version,d.name,d.parent_id::text FROM external_department_mappings m
+ JOIN departments d ON d.id=m.department_id WHERE m.source=$1 AND m.external_id=$2`, source, r.ExternalID).Scan(&id, &version, &name, &parent)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		if !options.create {
@@ -175,7 +176,7 @@ func (OrganizationDispatchStrategy) Dispatch(ctx context.Context, tx pgx.Tx, sou
 		}
 	}
 	if revision > 0 {
-		payload := map[string]any{"department_id": id, "name": r.Name, "revision": revision}
+		payload := map[string]any{"department_id": id, "name": r.Name, "revision": revision, "parent_id": parent}
 		if err = personnelEvent(ctx, tx, "employee.organization_changed.v1", id, revision, payload, options.operation); err != nil {
 			return review{}, err
 		}
@@ -189,6 +190,7 @@ type personnel struct {
 	Department *string `json:"department_id"`
 	Manager    *string `json:"manager_id"`
 	Position   string  `json:"position"`
+	PositionID *string `json:"position_id"`
 	Profile    *string `json:"position_profile_id"`
 	Employed   bool    `json:"hris_employed"`
 }
@@ -219,10 +221,10 @@ func (s EmployeeDispatchStrategy) Dispatch(ctx context.Context, tx pgx.Tx, sourc
 	var active bool
 	var current personnel
 	err := tx.QueryRow(ctx, `SELECT e.id::text,m.last_version,m.last_hire_key,e.hire_id::text,e.active,e.full_name,
- e.department_id::text,e.manager_id::text,e.position,e.position_profile_id::text,e.hris_employed,a.email
+ e.department_id::text,e.manager_id::text,e.position,e.position_id::text,e.position_profile_id::text,e.hris_employed,a.email
  FROM external_employee_mappings m JOIN employees e ON e.id=m.employee_id
  LEFT JOIN accounts a ON a.employee_id=e.id WHERE m.source=$1 AND m.external_id=$2 FOR UPDATE OF e`, source, r.ExternalID).
-		Scan(&id, &version, &hireKey, &hireID, &active, &current.Name, &current.Department, &current.Manager, &current.Position, &current.Profile, &current.Employed, &accountEmail)
+		Scan(&id, &version, &hireKey, &hireID, &active, &current.Name, &current.Department, &current.Manager, &current.Position, &current.PositionID, &current.Profile, &current.Employed, &accountEmail)
 	creating := errors.Is(err, pgx.ErrNoRows) && options.create
 	switch {
 	case errors.Is(err, pgx.ErrNoRows) && !creating:
@@ -270,7 +272,8 @@ func (s EmployeeDispatchStrategy) Dispatch(ctx context.Context, tx pgx.Tx, sourc
 			return review{}, err
 		}
 	}
-	err = tx.QueryRow(ctx, "SELECT profile_id::text FROM position_profile_mappings WHERE source=$1 AND position_code=$2 AND qualification_code=$3", source, r.Position, r.Qualification).Scan(&incoming.Profile)
+	err = tx.QueryRow(ctx, `SELECT m.profile_id::text,p.id::text,p.name FROM position_profile_mappings m JOIN positions p ON p.id=m.position_id
+ WHERE m.source=$1 AND m.position_code=$2 AND m.qualification_code=$3`, source, r.Position, r.Qualification).Scan(&incoming.Profile, &incoming.PositionID, &incoming.Position)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return conflict("POSITION_PROFILE_REQUIRED"), nil
 	}
@@ -285,6 +288,7 @@ func (s EmployeeDispatchStrategy) Dispatch(ctx context.Context, tx pgx.Tx, sourc
 		next.Department = reconcile(&result, "department_id", current.Department, incoming.Department, policy["organization"])
 		next.Manager = reconcile(&result, "manager_id", current.Manager, incoming.Manager, policy["organization"])
 		next.Position = reconcile(&result, "position", current.Position, incoming.Position, policy["position"])
+		next.PositionID = reconcile(&result, "position_id", current.PositionID, incoming.PositionID, policy["position"])
 		next.Profile = reconcile(&result, "position_profile_id", current.Profile, incoming.Profile, policy["position"])
 		next.Employed = reconcile(&result, "employment", current.Employed, incoming.Employed, policy["employment"])
 		if r.Email != "" && (accountEmail == nil || *accountEmail != lowerEmail(r.Email)) {
@@ -315,8 +319,8 @@ func (s EmployeeDispatchStrategy) Dispatch(ctx context.Context, tx pgx.Tx, sourc
 		if exists {
 			return conflict("EMAIL_ALREADY_USED"), nil
 		}
-		err = tx.QueryRow(ctx, `INSERT INTO employees(full_name,department_id,manager_id,position,position_profile_id)
-  VALUES($1,$2,$3,$4,$5) RETURNING id::text,hire_id::text,revision`, next.Name, next.Department, next.Manager, next.Position, next.Profile).Scan(&id, &hireID, &revision)
+		err = tx.QueryRow(ctx, `INSERT INTO employees(full_name,department_id,manager_id,position,position_profile_id,position_id)
+  VALUES($1,$2,$3,$4,$5,$6) RETURNING id::text,hire_id::text,revision`, next.Name, next.Department, next.Manager, next.Position, next.Profile, next.PositionID).Scan(&id, &hireID, &revision)
 		if err != nil {
 			return review{}, err
 		}
@@ -337,9 +341,9 @@ func (s EmployeeDispatchStrategy) Dispatch(ctx context.Context, tx pgx.Tx, sourc
 			return review{}, err
 		}
 	case rehire || !reflect.DeepEqual(next, current):
-		err = tx.QueryRow(ctx, `UPDATE employees SET full_name=$2,department_id=$3,manager_id=$4,position=$5,position_profile_id=$6,
+		err = tx.QueryRow(ctx, `UPDATE employees SET full_name=$2,department_id=$3,manager_id=$4,position=$5,position_profile_id=$6,position_id=$9,
   hris_employed=$7,hire_id=CASE WHEN $8 THEN gen_random_uuid() ELSE hire_id END,revision=revision+1
-  WHERE id=$1 RETURNING hire_id::text,revision`, id, next.Name, next.Department, next.Manager, next.Position, next.Profile, next.Employed, rehire).Scan(&hireID, &revision)
+  WHERE id=$1 RETURNING hire_id::text,revision`, id, next.Name, next.Department, next.Manager, next.Position, next.Profile, next.Employed, rehire, next.PositionID).Scan(&hireID, &revision)
 		if err != nil {
 			return review{}, err
 		}
@@ -373,7 +377,7 @@ func (s EmployeeDispatchStrategy) Dispatch(ctx context.Context, tx pgx.Tx, sourc
 			event = "employee.deactivated.v1"
 		}
 		payload := map[string]any{"employee_id": id, "hire_id": hireID, "department_id": next.Department, "manager_id": next.Manager,
-			"position": next.Position, "position_profile_id": next.Profile, "active": active && next.Employed,
+			"position": next.Position, "position_id": next.PositionID, "position_profile_id": next.Profile, "active": active && next.Employed,
 			"employed": next.Employed, "auth_revision": revision}
 		err = personnelEvent(ctx, tx, event, id, revision, payload, options.operation)
 

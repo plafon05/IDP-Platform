@@ -61,6 +61,7 @@ type integrationAction struct {
 	ExternalID    string `json:"external_id"`
 	InternalID    string `json:"internal_id"`
 	Position      string `json:"position_code"`
+	PositionID    string `json:"position_id"`
 	Qualification string `json:"qualification_code"`
 	Group         string `json:"group"`
 	Owner         string `json:"owner"`
@@ -173,15 +174,39 @@ func (a *app) applyIntegrationAction(ctx context.Context, tx pgx.Tx, in integrat
 		if !externalKey(in.Position) || len(in.Position) > 200 || in.Qualification != "" && !externalKey(in.Qualification) || !uuidField(in.InternalID) {
 			return nil, errIntegrationInput
 		}
-		found, checkErr := checkTalentProfile(ctx, in.InternalID)
+		found, checkErr := a.profileExists(ctx, in.InternalID)
 		if checkErr != nil {
 			return nil, checkErr
 		}
 		if !found {
 			return nil, errIntegrationInput
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO position_profile_mappings(source,position_code,qualification_code,profile_id) VALUES($1,$2,$3,$4)
-  ON CONFLICT(source,position_code,qualification_code) DO UPDATE SET profile_id=excluded.profile_id`, source, in.Position, in.Qualification, in.InternalID)
+		positionID := in.PositionID
+		if positionID == "" {
+			// Older callers supplied only the external code and the Talent profile.
+			var level *string
+			if in.Qualification != "" {
+				level = &in.Qualification
+			}
+			legacyID, e := ensurePosition(ctx, tx, in.Position, level)
+			if e != nil {
+				return nil, e
+			}
+			positionID = *legacyID
+		} else {
+			var exists bool
+			if !uuidField(positionID) {
+				return nil, errIntegrationInput
+			}
+			if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM positions WHERE id=$1)", positionID).Scan(&exists); e != nil {
+				return nil, e
+			}
+			if !exists {
+				return nil, errIntegrationInput
+			}
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO position_profile_mappings(source,position_code,qualification_code,profile_id,position_id) VALUES($1,$2,$3,$4,$5)
+  ON CONFLICT(source,position_code,qualification_code) DO UPDATE SET profile_id=excluded.profile_id,position_id=excluded.position_id`, source, in.Position, in.Qualification, in.InternalID, positionID)
 	case "policy":
 		if in.Owner != "LOCAL" && in.Owner != "HRIS" {
 			return nil, errIntegrationInput

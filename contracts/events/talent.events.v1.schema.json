@@ -129,6 +129,58 @@
     {
       "properties": {
         "event_type": {
+          "const": "talent.career_goal_changed.v2"
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "profile_id",
+            "version",
+            "employee_id",
+            "author_id",
+            "goal_id",
+            "previous_goal_id",
+            "started_at"
+          ],
+          "properties": {
+            "profile_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "author_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "goal_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "previous_goal_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "started_at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
           "const": "talent.competency_level_changed.v1"
         },
         "payload": {

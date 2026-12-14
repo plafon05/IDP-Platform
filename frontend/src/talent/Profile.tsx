@@ -1,3 +1,4 @@
+import type { CareerGoal } from './api';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Card, Form, Input, Modal, Select, Space, Spin, Table, Tag, Typography } from 'antd';
@@ -134,6 +135,7 @@ export function PersonTalent({ request, employee, name }: { request: Request; em
       <TalentError error={saveGoal.error} />
     </Card>
     {data.target && <GapCard title="Целевой профиль" report={data.target} catalog={catalog.data} profile={data} onAssess={onAssess} />}
+    <CareerGoals path={path} request={request} />
     <History key={path} path={path} request={request} catalog={catalog.data} />
     <Modal open={!!editor} destroyOnHidden footer={null} onCancel={() => setEditor(null)}
       title={editor?.kind === 'decision' ? 'Решение по предварительной оценке' : editor?.kind === 'self' ? 'Самооценка' : 'Оценка руководителя'}>
@@ -157,4 +159,27 @@ export function PersonTalent({ request, employee, name }: { request: Request; em
       </Form>}
     </Modal>
   </Space>;
+}
+
+function CareerGoals({ path, request }: { path: string; request: Request }) {
+  const [before, setBefore] = useState<number>();
+  const goals = useQuery({
+    queryKey: ['talent', path, 'career-goals', before],
+    queryFn: () => request<CareerGoal[]>(path + '/career-goals' + (before ? '?before=' + before : '')),
+  });
+  const date = (value: string) => new Date(value).toLocaleString('ru-RU');
+  return <Card title="История карьерных целей">
+    <TalentError error={goals.error} />
+    <Table<CareerGoal> rowKey="id" size="small" loading={goals.isPending} dataSource={goals.data} pagination={false}
+      locale={{ emptyText: 'Карьерных целей пока нет' }} columns={[
+        { title: 'Цель', dataIndex: 'name' },
+        { title: 'Версия требований', dataIndex: 'version' },
+        { title: 'Начало', render: (_, goal) => date(goal.started_at) },
+        { title: 'Окончание', render: (_, goal) => goal.ended_at ? date(goal.ended_at) : 'Действует' },
+      ]} />
+    <Space>
+      {before !== undefined && <Button onClick={() => setBefore(undefined)}>Последние цели</Button>}
+      {goals.data?.length === 50 && <Button onClick={() => setBefore(goals.data?.[49].revision)}>Более ранние цели</Button>}
+    </Space>
+  </Card>;
 }

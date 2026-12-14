@@ -108,6 +108,7 @@ components:
         department_id: {type: string, format: uuid, nullable: true}
         manager_id: {type: string, format: uuid, nullable: true}
         position: {type: string}
+        position_id: {type: string, format: uuid, nullable: true}
         position_profile_id: {type: string, format: uuid, nullable: true}
         active: {type: boolean}
         auth_revision: {type: integer, minimum: 1, format: int64}
@@ -116,5 +117,6 @@ components:
       required: [department_id, name, revision]
       properties:
         department_id: {type: string, format: uuid}
+        parent_id: {type: string, format: uuid, nullable: true}
         name: {type: string}
         revision: {type: integer, minimum: 1, format: int64}

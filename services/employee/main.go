@@ -81,7 +81,7 @@ func main() {
 		}
 		verification[previousID] = previous
 	}
-	application := &app{keyID: keyID, verificationKeys: verification, ttl: ttl, db: pool, key: key, gatewayKey: public, origin: os.Getenv("PUBLIC_ORIGIN"), secret: os.Getenv("INTERNAL_SERVICE_TOKEN"), dummyHash: dummy}
+	application := &app{keyID: keyID, verificationKeys: verification, ttl: ttl, db: pool, key: key, gatewayKey: public, origin: os.Getenv("PUBLIC_ORIGIN"), secret: os.Getenv("INTERNAL_SERVICE_TOKEN"), dummyHash: dummy, profileExists: checkTalentProfile}
 	if len(os.Args) > 1 && os.Args[1] == "bootstrap" {
 		if err = application.bootstrap(context.Background(), os.Getenv("BOOTSTRAP_HR_EMAIL"), os.Getenv("BOOTSTRAP_HR_NAME")); err != nil {
 			logger.Error("bootstrap failed", "error", err)

@@ -223,6 +223,7 @@ func (a *app) register(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+api+"people/{employee}/assessments", a.protected(false, a.assess))
 	mux.HandleFunc("POST "+api+"people/{employee}/assessments/{assessment}/decision", a.protected(false, a.decide))
 	mux.HandleFunc("PUT "+api+"people/{employee}/career-goal", a.protected(false, a.saveGoal))
+	mux.HandleFunc("GET "+api+"people/{employee}/career-goals", a.protected(false, a.careerGoalHistory))
 	mux.HandleFunc("GET /internal/v1/position-profiles/{id}", a.profileExists)
 }
 

@@ -911,6 +911,63 @@
           }
         }
       }
+    },
+    "/people/{employee}/career-goals": {
+      "parameters": [
+        {
+          "name": "employee",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "before",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "description": "Exclusive career goal revision cursor"
+        }
+      ],
+      "get": {
+        "summary": "Read up to 50 career goal periods in descending revision order",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CareerGoalPeriod"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "description": "Uses the same current employee scope as Talent Profile."
+      }
     }
   },
   "components": {
@@ -1368,6 +1425,11 @@
                   "unknown",
                   "matched"
                 ]
+              },
+              "position_id": {
+                "type": "string",
+                "format": "uuid",
+                "nullable": true
               }
             }
           },
@@ -1573,6 +1635,49 @@
           "revision": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "CareerGoalPeriod": {
+        "type": "object",
+        "required": [
+          "id",
+          "profile_id",
+          "version",
+          "revision",
+          "name",
+          "started_at",
+          "ended_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "profile_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ended_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
           }
         }
       }

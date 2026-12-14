@@ -1,3 +1,4 @@
+import { positionLabel, type Position } from './organizationTypes';
 import { catalogKey, catalogPath, type Catalog } from '../talent/api';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -20,7 +21,10 @@ type Status = {
   state: { attempted_at: string; successful_at: string | null; operation_id: string; error_code: string | null; running: boolean } | null;
   records: Review[]; total: number; policies: Record<string, 'HRIS' | 'LOCAL'>;
 };
-type Action = { action: string; record_id?: string; group?: string; owner?: string };
+type Action = {
+  action: string; record_id?: string; group?: string; owner?: string;
+  external_id?: string; internal_id?: string; position_id?: string; position_code?: string; qualification_code?: string;
+};
 const groups = [
   { value: 'name', label: 'ФИО' }, { value: 'organization', label: 'Оргструктура и руководители' },
   { value: 'position', label: 'Должность и профиль' }, { value: 'employment', label: 'Статус трудоустройства' },
@@ -54,6 +58,7 @@ export function Integrations({ request }: { request: Request }) {
   const [page, setPage] = useState(1);
   const [form] = Form.useForm();
   const selected = Form.useWatch('action', form);
+  const positions = useQuery({ queryKey: ['positions'], queryFn: () => request<Position[]>('/positions'), enabled: selected === 'map-position' });
   const catalog = useQuery({ queryKey: catalogKey, queryFn: () => request<Catalog>(catalogPath), enabled: selected === 'map-position' });
   const status = useQuery({
     queryKey: ['integrations', page],
@@ -109,11 +114,15 @@ export function Integrations({ request }: { request: Request }) {
               <Form.Item name="position_code" label="Код должности HRIS" rules={[{ required: true }]}><Input maxLength={200} /></Form.Item>
               <Form.Item name="qualification_code" label="Код квалификации HRIS"><Input maxLength={255} /></Form.Item>
             </> : <Form.Item name="external_id" label={selected.endsWith('iam') ? 'Subject из IAM' : 'Внешний идентификатор HRIS'} rules={[{ required: true }]}><Input maxLength={255} /></Form.Item>}
+            {selected === 'map-position' && <Form.Item name="position_id" label="Кадровая должность" rules={[{ required: true }]}>
+              <Select showSearch optionFilterProp="label" loading={positions.isFetching}
+                options={positions.data?.map(position => ({ value: position.id, label: positionLabel(position) }))} />
+            </Form.Item>}
             <Form.Item name="internal_id" label={selected === 'map-position' ? 'Профиль должности Talent' : selected === 'bind-department' ? 'UUID подразделения' : 'UUID сотрудника'} rules={[{ required: true }]}>
               {selected === 'map-position' ? <Select showSearch optionFilterProp="label" loading={catalog.isFetching}
                 options={catalog.data?.profiles.map(profile => ({ value: profile.id, label: profile.name }))} /> : <Input maxLength={36} />}
             </Form.Item>
-            {selected === 'map-position' && catalog.error && <Alert type="error" message={catalog.error.message} />}
+            {selected === 'map-position' && (catalog.error || positions.error) && <Alert type="error" message={(catalog.error || positions.error)?.message} />}
             <Button htmlType="submit" loading={mutation.isPending}>{selected === 'unbind-iam' ? 'Отозвать привязку' : 'Сохранить сопоставление'}</Button>
           </>}
         </Form>

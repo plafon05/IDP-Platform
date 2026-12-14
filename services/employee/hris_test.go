@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -72,7 +73,7 @@ func TestHRISContract(t *testing.T) {
 func TestPersonnelIntegrationsPostgres(t *testing.T) {
 	dsn := os.Getenv("INTEGRATION_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("requires isolated Employee database migrated through version 5")
+		t.Skip("requires isolated Employee database migrated through version 6")
 	}
 	ctx := t.Context()
 	db, err := pgxpool.New(ctx, dsn)
@@ -80,7 +81,9 @@ func TestPersonnelIntegrationsPostgres(t *testing.T) {
 	defer db.Close()
 	t.Setenv("AUTH_MODE", "OIDC")
 	t.Setenv("OIDC_ISSUER", "https://iam.example.test")
-	workerApp := &app{db: db}
+	workerApp := &app{db: db, profileExists: func(_ context.Context, id string) (bool, error) {
+		return id == "d6b507b2-f896-43c1-9f79-88e1d1b65fad", nil
+	}}
 	h := &HRISImportService{app: workerApp, source: "fixture", retry: make(chan string, 1)}
 	workerApp.hris = h
 	var requests atomic.Int32
@@ -166,7 +169,9 @@ func TestPersonnelIntegrationsPostgres(t *testing.T) {
 		check(t, tx.Commit(ctx))
 		return result["status"].(string)
 	}
-	run(integrationAction{Action: "map-position", Position: "developer", Qualification: "senior", InternalID: "d6b507b2-f896-43c1-9f79-88e1d1b65fad"})
+	var localPosition string
+	check(t, db.QueryRow(ctx, "INSERT INTO positions(name,qualification) VALUES('Platform engineer','Senior') RETURNING id::text").Scan(&localPosition))
+	run(integrationAction{Action: "map-position", Position: "developer", Qualification: "senior", PositionID: localPosition, InternalID: "d6b507b2-f896-43c1-9f79-88e1d1b65fad"})
 	if run(integrationAction{Action: "create-record", RecordID: department.RecordID}) != "applied" {
 		t.Fatal("department not created")
 	}
@@ -180,6 +185,11 @@ func TestPersonnelIntegrationsPostgres(t *testing.T) {
 	}
 	var employeeID string
 	check(t, db.QueryRow(ctx, "SELECT employee_id::text FROM external_employee_mappings WHERE source=$1 AND external_id=$2", h.source, employee.ExternalID).Scan(&employeeID))
+	var positionID, positionName string
+	check(t, db.QueryRow(ctx, "SELECT position_id::text,position FROM employees WHERE id=$1", employeeID).Scan(&positionID, &positionName))
+	if positionID != localPosition || positionName != "Platform engineer" {
+		t.Fatal("external codes did not resolve to the selected Employee position")
+	}
 	external := externalIdentity{Issuer: "https://iam.example.test", Subject: "test-person"}
 	if _, err = workerApp.loadExternal(ctx, external); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("unlinked identity: %v", err)

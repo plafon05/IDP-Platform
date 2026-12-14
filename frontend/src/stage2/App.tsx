@@ -4,15 +4,16 @@ import { Alert, Button, Card, Checkbox, ConfigProvider, Form, Input, Layout, Sel
 import ruRU from 'antd/locale/ru_RU';
 import { oidcClient, type AuthConfig } from './oidc';
 import { Integrations } from './Integrations';
+import { Departments, Positions } from './Organization';
+import { positionLabel, type Department, type Position } from './organizationTypes';
 import { TalentCatalog } from '../talent/Catalog';
 import { PersonTalent } from '../talent/Profile';
 import { catalogKey, catalogPath, type Catalog } from '../talent/api';
 
 type Identity = { account_id: string; employee_id: string; full_name: string; email: string; roles: string[]; hr_department_id: string | null };
 type Employee = { id: string; full_name: string; email: string; position: string; active: boolean; revision: number };
-type Department = { id: string; name: string };
 type EmployeeInput = {
-  full_name: string; email: string; position: string; department_id?: string;
+  full_name: string; email: string; position?: string; position_id?: string | null; department_id?: string;
   manager_id?: string; position_profile_id?: string; roles: string[]; hr_department_id?: string; active: boolean; employed?: boolean; revision?: number;
 };
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
@@ -37,6 +38,8 @@ async function api<T>(path: string, body?: unknown, method = body === undefined 
       INVALID_CHALLENGE: 'Ссылка уже использована или срок её действия истёк',
       RATE_LIMITED: 'Слишком много попыток. Повторите через минуту', CONFLICT: 'Данные конфликтуют с существующей записью',
       HRIS_FIELD_OWNED: 'Этим кадровым полем управляет HRIS',
+      DEPARTMENT_CYCLE: 'Выбранное подразделение образует цикл в оргструктуре',
+      INVALID_POSITION: 'Выберите существующую кадровую должность',
       INVALID_POSITION_PROFILE: 'Выберите существующий профиль должности',
       PROJECTION_PENDING: 'Кадровые данные обновляются. Повторите через несколько секунд',
       INVALID_INPUT: 'Проверьте введённые данные',
@@ -112,6 +115,7 @@ function Directory({ user, corporate, openTalent }: { user: Identity; corporate:
   const save = useMutation({ mutationFn: (values: EmployeeInput) => api('/employees' + (editing ? '/' + editing : ''), values, editing ? 'PUT' : 'POST'),
     onSuccess: async () => { setOpen(false); form.resetFields(); await client.invalidateQueries({ queryKey: ['employees'] }); } });
   const hr = user.roles.includes('hr_admin');
+  const positions = useQuery({ queryKey: ['positions'], queryFn: () => api<Position[]>('/positions'), enabled: hr && open });
   const catalog = useQuery({ queryKey: catalogKey, queryFn: () => api<Catalog>(catalogPath), enabled: hr && open });
   async function edit(id: string) {
     try {
@@ -122,19 +126,23 @@ function Directory({ user, corporate, openTalent }: { user: Identity; corporate:
   return <Card title={hr ? 'Сотрудники' : 'Команда'}>
     <Failure error={employees.error || departments.error || loadError} />
     {hr && <Button type="primary" onClick={() => { setEditing(null); form.resetFields(); save.reset(); setOpen(!open); }}>Создать сотрудника</Button>}
-    {open && <Form form={form} layout="vertical" initialValues={{ roles: ['employee'], active: true, position: '' }} onFinish={v => save.mutate(v)}>
+    {open && <Form form={form} layout="vertical" initialValues={{ roles: ['employee'], active: true, position_id: '' }} onFinish={v => save.mutate(v)}>
       <Form.Item name="full_name" label="ФИО — Обязательное поле" rules={fieldRules}><Input /></Form.Item>
       <Form.Item name="email" label="Электронная почта — Обязательное поле" rules={[{ required: true, type: 'email' }]}><Input disabled={!!editing} /></Form.Item>
-      <Form.Item name="position" label="Должность"><Input onChange={() => form.setFieldValue('position_profile_id', '')} /></Form.Item>
+      <Form.Item name="position_id" label="Должность" getValueFromEvent={(value?: string) => value ?? ''}>
+        <Select allowClear showSearch optionFilterProp="label" loading={positions.isFetching} disabled={positions.isError}
+          onChange={() => form.setFieldValue('position_profile_id', '')}
+          options={positions.data?.map(position => ({ value: position.id, label: positionLabel(position) }))} />
+      </Form.Item>
       <Form.Item name="position_profile_id" label="Профиль должности" getValueFromEvent={(value?: string) => value ?? ''}>
         <Select allowClear showSearch optionFilterProp="label" loading={catalog.isFetching} disabled={catalog.isError}
           options={catalog.data?.profiles.map(profile => ({ value: profile.id, label: profile.name }))} />
       </Form.Item>
-      <Failure error={catalog.error} />
+      <Failure error={catalog.error || positions.error} />
       <Form.Item name="department_id" label="Подразделение"><Select allowClear options={departments.data?.map(d => ({ value: d.id, label: d.name }))} /></Form.Item>
       <Form.Item name="manager_id" label="Руководитель"><Select allowClear showSearch filterOption={false} onSearch={setManagerSearch} options={managers.data?.items.filter(e => e.id !== editing).map(e => ({ value: e.id, label: e.full_name }))} /></Form.Item>
       <Form.Item name="roles" label="Роли — Обязательное поле" rules={fieldRules}><Select mode="multiple" options={[{ value: 'employee', label: 'Сотрудник' }, { value: 'manager', label: 'Руководитель' }, { value: 'hr_admin', label: 'HR-администратор' }]} /></Form.Item>
-      <Form.Item name="hr_department_id" label="Область HR (пусто — вся организация)"><Select allowClear options={departments.data?.map(d => ({ value: d.id, label: d.name }))} /></Form.Item>
+      <Form.Item name="hr_department_id" label="Область HR (одно подразделение или вся организация)"><Select allowClear options={departments.data?.map(d => ({ value: d.id, label: d.name }))} /></Form.Item>
       <Form.Item name="active" valuePropName="checked"><Checkbox>Разрешён доступ сотрудника</Checkbox></Form.Item>
       {editing && <Form.Item name="employed" valuePropName="checked"><Checkbox>Трудоустроен</Checkbox></Form.Item>}
       <Form.Item name="revision" hidden><Input /></Form.Item>
@@ -150,15 +158,6 @@ function Directory({ user, corporate, openTalent }: { user: Identity; corporate:
       </Space> },
     ]} />
   </Card>;
-}
-function Departments({ canCreate }: { canCreate: boolean }) {
-  const list = useQuery({ queryKey: ['departments'], queryFn: () => api<Department[]>('/departments') });
-  const [form] = Form.useForm();
-  const mutation = useMutation({ mutationFn: (values: unknown) => api('/departments', values), onSuccess: async () => { form.resetFields(); await client.invalidateQueries({ queryKey: ['departments'] }); } });
-  return <Card title="Оргструктура">{canCreate && <Form form={form} layout="vertical" onFinish={v => mutation.mutate(v)}>
-    <Form.Item name="name" label="Название подразделения" rules={fieldRules}><Input /></Form.Item>
-    <Button htmlType="submit" loading={mutation.isPending}>Создать подразделение</Button>
-  </Form>}<Failure error={mutation.error || list.error} /><Table<Department> rowKey="id" loading={list.isPending} dataSource={list.data} columns={[{ title: 'Подразделение', dataIndex: 'name', render: (name: string, row: Department) => canCreate ? <Space>{name}<Typography.Text copyable type="secondary">{row.id}</Typography.Text></Space> : name }]} locale={{ emptyText: 'Подразделений нет' }} /></Card>;
 }
 const callbackURL = location.pathname === '/oidc/callback' ? location.href : null;
 if (callbackURL) history.replaceState(null, '', '/');
@@ -201,12 +200,12 @@ function Workspace({ config }: { config: AuthConfig }) {
       <Button onClick={() => { setTalentEmployee({ id: user.employee_id, name: user.full_name }); setPage('talent'); }}>Моё развитие</Button>
       {user.roles.includes('hr_admin') && <Button onClick={() => setPage('talentCatalog')}>Справочники развития</Button>}
       {(user.roles.includes('hr_admin') || user.roles.includes('manager')) && <Button onClick={() => setPage('employees')}>{user.roles.includes('hr_admin') ? 'Сотрудники' : 'Команда'}</Button>}
-      {user.roles.includes('hr_admin') && <Button onClick={() => setPage('departments')}>Оргструктура</Button>}
+      {user.roles.includes('hr_admin') && <><Button onClick={() => setPage('departments')}>Оргструктура</Button><Button onClick={() => setPage('positions')}>Кадровые должности</Button></>}
       {integrations && <Button onClick={() => setPage('integrations')}>Интеграции</Button>}</Space>
     {page === 'profile' && <Profile user={user} corporate={config.mode === 'OIDC'} onLogout={() => void logout()} />}
     {page === 'employees' && <Directory user={user} corporate={config.mode === 'OIDC'} openTalent={employee => {
       setTalentEmployee({ id: employee.id, name: employee.full_name }); setPage('talent');
-    }} />}{page === 'departments' && <Departments canCreate={user.hr_department_id === null} />}
+    }} />}{page === 'departments' && <Departments request={api} canManage={integrations} />}{page === 'positions' && <Positions request={api} canManage={integrations} />}
     {page === 'integrations' && integrations && <Integrations request={api} />}
     {page === 'talentCatalog' && <TalentCatalog request={api} />}
     {page === 'talent' && talentEmployee && <PersonTalent key={talentEmployee.id} request={api} employee={talentEmployee.id} name={talentEmployee.name} />}

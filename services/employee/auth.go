@@ -50,6 +50,7 @@ type app struct {
 	secret           string
 	dummyHash        string
 	hris             *HRISImportService
+	profileExists    func(context.Context, string) (bool, error)
 }
 
 func randomToken() (string, error) {
@@ -304,6 +305,10 @@ func (a *app) register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/employees/{id}", a.protected(a.update))
 	mux.HandleFunc("GET /api/v1/departments", a.protected(a.departments))
 	mux.HandleFunc("POST /api/v1/departments", a.protected(a.department))
+	mux.HandleFunc("PUT /api/v1/departments/{id}", a.protected(a.department))
+	mux.HandleFunc("GET /api/v1/positions", a.protected(a.positions))
+	mux.HandleFunc("POST /api/v1/positions", a.protected(a.savePosition))
+	mux.HandleFunc("PUT /api/v1/positions/{id}", a.protected(a.savePosition))
 }
 func (a *app) issue(w http.ResponseWriter, r *http.Request, tx pgx.Tx, account, sid string) error {
 	refresh, err := randomToken()
@@ -606,6 +611,7 @@ type employeeInput struct {
 	Department   *string  `json:"department_id"`
 	Manager      *string  `json:"manager_id"`
 	Position     string   `json:"position"`
+	PositionID   *string  `json:"position_id"`
 	Profile      *string  `json:"position_profile_id,omitempty"`
 	Roles        []string `json:"roles"`
 	HRDepartment *string  `json:"hr_department_id"`
@@ -656,6 +662,33 @@ func (a *app) save(w http.ResponseWriter, r *http.Request, i identity, update bo
 		fail(w, r, 403, "FORBIDDEN")
 		return
 	}
+	requestedPosition := in.PositionID
+	if requestedPosition != nil && *requestedPosition != "" {
+		if !uuidField(*requestedPosition) {
+			fail(w, r, 400, "INVALID_POSITION")
+			return
+		}
+		err = tx.QueryRow(r.Context(), "SELECT name FROM positions WHERE id=$1", *requestedPosition).Scan(&in.Position)
+		if err != nil {
+			fail(w, r, 400, "INVALID_POSITION")
+			return
+		}
+	} else if requestedPosition != nil {
+		in.PositionID, in.Position = nil, ""
+	}
+	var priorPosition *string
+	resolvePosition := func(priorLabel string) error {
+		if requestedPosition != nil || in.Position == "" {
+			return nil
+		}
+		if priorPosition != nil && in.Position == priorLabel {
+			in.PositionID = priorPosition
+			return nil
+		}
+		var err error
+		in.PositionID, err = ensurePosition(r.Context(), tx, in.Position, nil)
+		return err
+	}
 	var account string
 	var wasActive bool
 	setProfile := in.Profile != nil
@@ -670,7 +703,7 @@ func (a *app) save(w http.ResponseWriter, r *http.Request, i identity, update bo
 		if in.Profile == nil {
 			return true
 		}
-		found, err := checkTalentProfile(r.Context(), *in.Profile)
+		found, err := a.profileExists(r.Context(), *in.Profile)
 		if err != nil {
 			fail(w, r, 503, "UNAVAILABLE")
 		} else if !found {
@@ -681,8 +714,13 @@ func (a *app) save(w http.ResponseWriter, r *http.Request, i identity, update bo
 	if update {
 		var inScope bool
 		var priorProfile *string
-		if err = tx.QueryRow(r.Context(), "SELECT ($2::uuid IS NULL OR department_id=$2), position_profile_id::text, (active AND hris_employed) FROM employees WHERE id=$1 FOR UPDATE", id, i.HRDepartment).Scan(&inScope, &priorProfile, &wasActive); err != nil || !inScope {
+		var priorLabel string
+		if err = tx.QueryRow(r.Context(), "SELECT ($2::uuid IS NULL OR department_id=$2), position_profile_id::text, position_id::text, position, (active AND hris_employed) FROM employees WHERE id=$1 FOR UPDATE", id, i.HRDepartment).Scan(&inScope, &priorProfile, &priorPosition, &priorLabel, &wasActive); err != nil || !inScope {
 			fail(w, r, 403, "FORBIDDEN")
+			return
+		}
+		if err = resolvePosition(priorLabel); err != nil {
+			fail(w, r, 503, "UNAVAILABLE")
 			return
 		}
 		if a.hris != nil && a.hris.client != nil {
@@ -701,7 +739,7 @@ func (a *app) save(w http.ResponseWriter, r *http.Request, i identity, update bo
 					fail(w, r, 503, "UNAVAILABLE")
 					return
 				}
-				if policy["name"] && in.Name != before.Name || policy["position"] && (in.Position != before.Position || setProfile && !reflect.DeepEqual(in.Profile, priorProfile)) ||
+				if policy["name"] && in.Name != before.Name || policy["position"] && (!reflect.DeepEqual(in.PositionID, priorPosition) || in.Position != before.Position || setProfile && !reflect.DeepEqual(in.Profile, priorProfile)) ||
 					policy["employment"] && in.Employed != nil && *in.Employed != before.Employed ||
 					policy["organization"] && (!reflect.DeepEqual(in.Manager, before.Manager) || !reflect.DeepEqual(in.Department, before.Department)) {
 					fail(w, r, 409, "HRIS_FIELD_OWNED")
@@ -719,7 +757,7 @@ func (a *app) save(w http.ResponseWriter, r *http.Request, i identity, update bo
 		if setProfile && !reflect.DeepEqual(in.Profile, priorProfile) && !checkProfile() {
 			return
 		}
-		tag, e := tx.Exec(r.Context(), "UPDATE employees SET full_name=$2,department_id=$3,manager_id=$4,position=$5,position_profile_id=CASE WHEN $9 THEN $10::uuid WHEN position=$5 THEN position_profile_id ELSE NULL END,active=$6,revision=revision+1,hris_employed=COALESCE($8,hris_employed) WHERE id=$1 AND revision=$7", id, in.Name, in.Department, in.Manager, in.Position, in.Active, in.Revision, in.Employed, setProfile, in.Profile)
+		tag, e := tx.Exec(r.Context(), "UPDATE employees SET full_name=$2,department_id=$3,manager_id=$4,position=$5,position_profile_id=CASE WHEN $9 THEN $10::uuid WHEN position_id IS NOT DISTINCT FROM $11::uuid THEN position_profile_id ELSE NULL END,position_id=$11,active=$6,revision=revision+1,hris_employed=COALESCE($8,hris_employed) WHERE id=$1 AND revision=$7", id, in.Name, in.Department, in.Manager, in.Position, in.Active, in.Revision, in.Employed, setProfile, in.Profile, in.PositionID)
 		err = e
 		if err == nil && tag.RowsAffected() != 1 {
 			fail(w, r, 409, "VERSION_CONFLICT")
@@ -735,10 +773,14 @@ func (a *app) save(w http.ResponseWriter, r *http.Request, i identity, update bo
 			_, err = tx.Exec(r.Context(), "UPDATE sessions SET revoked=true WHERE account_id=$1", account)
 		}
 	} else {
+		if err = resolvePosition(""); err != nil {
+			fail(w, r, 503, "UNAVAILABLE")
+			return
+		}
 		if !checkProfile() {
 			return
 		}
-		err = tx.QueryRow(r.Context(), "INSERT INTO employees(full_name,department_id,manager_id,position,active,position_profile_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING id::text", in.Name, in.Department, in.Manager, in.Position, in.Active, in.Profile).Scan(&id)
+		err = tx.QueryRow(r.Context(), "INSERT INTO employees(full_name,department_id,manager_id,position,active,position_profile_id,position_id) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id::text", in.Name, in.Department, in.Manager, in.Position, in.Active, in.Profile, in.PositionID).Scan(&id)
 		if err == nil {
 			err = tx.QueryRow(r.Context(), "INSERT INTO accounts(employee_id,email) VALUES($1,$2) RETURNING id::text", id, strings.ToLower(in.Email)).Scan(&account)
 		}
@@ -766,7 +808,7 @@ func (a *app) save(w http.ResponseWriter, r *http.Request, i identity, update bo
 			}
 			if err == nil {
 				payload := map[string]any{"employee_id": id, "hire_id": hire, "department_id": in.Department, "manager_id": in.Manager,
-					"position": in.Position, "position_profile_id": profile, "active": active, "employed": employed, "auth_revision": revision}
+					"position": in.Position, "position_id": in.PositionID, "position_profile_id": profile, "active": active, "employed": employed, "auth_revision": revision}
 				err = personnelEvent(r.Context(), tx, eventType, id, revision, payload, r.Header.Get("X-Request-ID"))
 			}
 		}
@@ -800,7 +842,7 @@ func (a *app) get(w http.ResponseWriter, r *http.Request, i identity) {
 	}
 	var in employeeInput
 	var employee string
-	err := a.db.QueryRow(r.Context(), "SELECT e.id::text,e.full_name,a.email,e.department_id::text,e.manager_id::text,e.position,e.active,e.revision,e.hris_employed,e.position_profile_id::text FROM employees e JOIN accounts a ON a.employee_id=e.id WHERE e.id=$1", id).Scan(&employee, &in.Name, &in.Email, &in.Department, &in.Manager, &in.Position, &in.Active, &in.Revision, &in.Employed, &in.Profile)
+	err := a.db.QueryRow(r.Context(), "SELECT e.id::text,e.full_name,a.email,e.department_id::text,e.manager_id::text,e.position,e.active,e.revision,e.hris_employed,e.position_profile_id::text,e.position_id::text FROM employees e JOIN accounts a ON a.employee_id=e.id WHERE e.id=$1", id).Scan(&employee, &in.Name, &in.Email, &in.Department, &in.Manager, &in.Position, &in.Active, &in.Revision, &in.Employed, &in.Profile, &in.PositionID)
 	if err != nil {
 		fail(w, r, 404, "NOT_FOUND")
 		return
@@ -888,61 +930,86 @@ func (a *app) list(w http.ResponseWriter, r *http.Request, i identity) {
 	writeJSON(w, 200, map[string]any{"items": result, "total": total})
 }
 func (a *app) departments(w http.ResponseWriter, r *http.Request, i identity) {
-	rows, err := a.db.Query(r.Context(), "SELECT id::text,name FROM departments WHERE $1::uuid IS NULL OR id=$1 ORDER BY name", i.HRDepartment)
+	var result json.RawMessage
+	// A scoped HR grant covers the named department only, regardless of its parent or children.
+	err := a.db.QueryRow(r.Context(), `SELECT COALESCE(jsonb_agg(jsonb_build_object(
+ 'id',id,'name',name,'parent_id',CASE WHEN $1::uuid IS NULL THEN parent_id END,'revision',revision)
+ ORDER BY name,id),'[]') FROM departments WHERE $1::uuid IS NULL OR id=$1`, i.HRDepartment).Scan(&result)
 	if err != nil {
-		fail(w, r, 503, "UNAVAILABLE")
-		return
-	}
-	defer rows.Close()
-	result := []any{}
-	for rows.Next() {
-		var id, name string
-		if err = rows.Scan(&id, &name); err != nil {
-			fail(w, r, 503, "UNAVAILABLE")
-			return
-		}
-		result = append(result, map[string]string{"id": id, "name": name})
-	}
-	if rows.Err() != nil {
 		fail(w, r, 503, "UNAVAILABLE")
 		return
 	}
 	writeJSON(w, 200, result)
 }
+
 func (a *app) department(w http.ResponseWriter, r *http.Request, i identity) {
 	if !has(i, "hr_admin") || i.HRDepartment != nil {
 		fail(w, r, 403, "FORBIDDEN")
 		return
 	}
 	var in struct {
-		Name string `json:"name"`
+		Name     string  `json:"name"`
+		Parent   *string `json:"parent_id"`
+		Revision int64   `json:"revision"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	if len(strings.TrimSpace(in.Name)) == 0 || len(in.Name) > 200 {
+	id := r.PathValue("id")
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" || len([]rune(in.Name)) > 200 || strings.ContainsRune(in.Name, 0) ||
+		in.Parent != nil && !uuidField(*in.Parent) || id != "" && (!uuidField(id) || in.Revision < 1) {
 		fail(w, r, 400, "INVALID_INPUT")
 		return
 	}
-	var id string
 	ctx := r.Context()
 	tx, err := a.db.Begin(ctx)
-	if err == nil {
-		defer tx.Rollback(ctx)
-		err = tx.QueryRow(ctx, "INSERT INTO departments(name) VALUES($1) RETURNING id::text", in.Name).Scan(&id)
+	if err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	defer tx.Rollback(ctx)
+	scope, err := lockHR(ctx, tx, i)
+	if err != nil || scope != nil {
+		fail(w, r, 403, "FORBIDDEN")
+		return
+	}
+	status := 200
+	if id == "" {
+		status = 201
+	}
+	if id != "" && a.hris != nil && a.hris.client != nil {
+		var owned bool
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM departments d JOIN external_department_mappings m
+ ON m.department_id=d.id JOIN field_source_policies p ON p.source=m.source
+ WHERE d.id=$1 AND m.source=$2 AND p.field_group='organization' AND p.owner='HRIS' AND d.name<>$3)`,
+			id, a.hris.source, in.Name).Scan(&owned)
+		if err != nil {
+			fail(w, r, 503, "UNAVAILABLE")
+			return
+		}
+		if owned {
+			fail(w, r, 409, "HRIS_FIELD_OWNED")
+			return
+		}
+	}
+	id, revision, err := changeDepartment(ctx, tx, id, in.Name, in.Parent, in.Revision)
+	if errors.Is(err, errDepartmentCycle) {
+		fail(w, r, 409, "DEPARTMENT_CYCLE")
+		return
 	}
 	if err == nil {
-		err = personnelEvent(ctx, tx, "employee.organization_changed.v1", id, 1,
-			map[string]any{"department_id": id, "name": in.Name, "revision": 1}, r.Header.Get("X-Request-ID"))
+		err = personnelEvent(ctx, tx, "employee.organization_changed.v1", id, revision,
+			map[string]any{"department_id": id, "name": in.Name, "revision": revision, "parent_id": in.Parent}, r.Header.Get("X-Request-ID"))
 	}
 	if err == nil {
 		err = tx.Commit(ctx)
 	}
 	if err != nil {
-		fail(w, r, 503, "UNAVAILABLE")
+		fail(w, r, 409, "CONFLICT")
 		return
 	}
-	writeJSON(w, 201, map[string]string{"id": id})
+	writeJSON(w, status, map[string]any{"id": id, "revision": revision})
 }
 func (a *app) bootstrap(ctx context.Context, email, name string) error {
 	if !validEmail(email) || name == "" {

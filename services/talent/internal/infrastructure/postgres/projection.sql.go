@@ -10,8 +10,9 @@ import (
 )
 
 const putDepartment = `-- name: PutDepartment :exec
-INSERT INTO department_projection(department_id,name,revision) VALUES($1::text::uuid,$2,$3)
-ON CONFLICT(department_id) DO UPDATE SET name=excluded.name,revision=excluded.revision
+INSERT INTO department_projection(department_id,name,revision,parent_id)
+VALUES($1::text::uuid,$2,$3,$4::text::uuid)
+ON CONFLICT(department_id) DO UPDATE SET name=excluded.name,revision=excluded.revision,parent_id=excluded.parent_id
 WHERE department_projection.revision<excluded.revision
 `
 
@@ -19,23 +20,30 @@ type PutDepartmentParams struct {
 	DepartmentID string
 	Name         string
 	Revision     int64
+	ParentID     *string
 }
 
 func (q *Queries) PutDepartment(ctx context.Context, arg PutDepartmentParams) error {
-	_, err := q.db.Exec(ctx, putDepartment, arg.DepartmentID, arg.Name, arg.Revision)
+	_, err := q.db.Exec(ctx, putDepartment,
+		arg.DepartmentID,
+		arg.Name,
+		arg.Revision,
+		arg.ParentID,
+	)
 	return err
 }
 
 const putPersonnel = `-- name: PutPersonnel :exec
-INSERT INTO employee_projection(employee_id,hire_id,department_id,manager_id,position,profile_id,active,revision)
+INSERT INTO employee_projection(employee_id,hire_id,department_id,manager_id,position,profile_id,active,revision,position_id)
 VALUES(
  $1::text::uuid, $2::text::uuid, $3::text::uuid,
- $4::text::uuid, $5, $6::text::uuid, $7, $8
+ $4::text::uuid, $5, $6::text::uuid, $7, $8, $9::text::uuid
 )
 ON CONFLICT(employee_id) DO UPDATE SET
  hire_id=excluded.hire_id,department_id=excluded.department_id,manager_id=excluded.manager_id,position=excluded.position,
- profile_id=excluded.profile_id,active=excluded.active,revision=excluded.revision,synced_at=clock_timestamp()
-WHERE employee_projection.revision<excluded.revision
+ profile_id=excluded.profile_id,position_id=excluded.position_id,active=excluded.active,revision=excluded.revision,synced_at=clock_timestamp()
+WHERE employee_projection.revision<excluded.revision OR
+ (employee_projection.revision=excluded.revision AND employee_projection.position_id IS NULL AND excluded.position_id IS NOT NULL)
 `
 
 type PutPersonnelParams struct {
@@ -47,6 +55,7 @@ type PutPersonnelParams struct {
 	ProfileID    *string
 	Active       bool
 	Revision     int64
+	PositionID   *string
 }
 
 func (q *Queries) PutPersonnel(ctx context.Context, arg PutPersonnelParams) error {
@@ -59,6 +68,7 @@ func (q *Queries) PutPersonnel(ctx context.Context, arg PutPersonnelParams) erro
 		arg.ProfileID,
 		arg.Active,
 		arg.Revision,
+		arg.PositionID,
 	)
 	return err
 }

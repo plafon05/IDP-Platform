@@ -1273,7 +1273,17 @@
         "operationId": "get_api_v1_departments",
         "responses": {
           "200": {
-            "description": "200"
+            "description": "Visible departments",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Department"
+                  }
+                }
+              }
+            }
           },
           "400": {
             "description": "Request rejected",
@@ -1350,13 +1360,21 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "description": "A department-scoped HR grant covers exactly the assigned department. Parent metadata is omitted from that scope by returning null."
       },
       "post": {
         "operationId": "post_api_v1_departments",
         "responses": {
           "201": {
-            "description": "201"
+            "description": "Created department",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationWriteResult"
+                }
+              }
+            }
           },
           "400": {
             "description": "Request rejected",
@@ -1443,7 +1461,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Global HR only. Omit parent_id to create a root department."
       }
     },
     "/.well-known/jwks.json": {
@@ -1701,6 +1720,235 @@
           }
         }
       }
+    },
+    "/api/v1/departments/{id}": {
+      "put": {
+        "operationId": "update_department",
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "403": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "404": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "409": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "429": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "503": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "200": {
+            "description": "Updated record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationWriteResult"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DepartmentInput"
+              }
+            }
+          }
+        },
+        "description": "Global HR only. Supply revision. Null parent_id moves to the root. Cycles and stale revisions return 409.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/positions": {
+      "get": {
+        "operationId": "list_positions",
+        "responses": {
+          "200": {
+            "description": "Position catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Position"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "403": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "404": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "409": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "429": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "503": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "HR only. Lists the shared Employee position catalog."
+      },
+      "post": {
+        "operationId": "create_position",
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "403": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "404": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "409": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "429": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "503": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "200": {
+            "description": "Created position",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationWriteResult"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PositionInput"
+              }
+            }
+          }
+        },
+        "description": "Global HR only. Qualification is optional."
+      }
+    },
+    "/api/v1/positions/{id}": {
+      "put": {
+        "operationId": "update_position",
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "403": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "404": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "409": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "429": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "503": {
+            "$ref": "#/components/responses/OrganizationRequestError"
+          },
+          "200": {
+            "description": "Updated record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationWriteResult"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PositionInput"
+              }
+            }
+          }
+        },
+        "description": "Global HR only. Supply revision. The position ID stays stable when edited.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -1725,7 +1973,8 @@
           },
           "position": {
             "type": "string",
-            "maxLength": 200
+            "maxLength": 200,
+            "description": "Legacy position display label. Prefer position_id for writes."
           },
           "department_id": {
             "type": "string",
@@ -1769,6 +2018,11 @@
           "position_profile_id": {
             "type": "string",
             "description": "Published Talent profile UUID. An explicit empty string clears the mapping. Omit to keep it when the position is unchanged."
+          },
+          "position_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "Employee position UUID. An explicit empty string clears the position. Omit to use legacy position text. A UUID takes precedence over position text."
           }
         }
       },
@@ -1878,7 +2132,6 @@
       },
       "DepartmentInput": {
         "type": "object",
-        "additionalProperties": false,
         "required": [
           "name"
         ],
@@ -1887,6 +2140,16 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200
+          },
+          "parent_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "format": "int64"
           }
         }
       },
@@ -2039,13 +2302,18 @@
           "record_id": {
             "type": "string",
             "maxLength": 255
+          },
+          "position_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Explicit Employee position for map-position. Older callers may omit it to resolve a catalog entry from external codes."
           }
         },
         "required": [
           "action"
         ],
         "additionalProperties": false,
-        "description": "bind/unbind require external_id and internal_id. map-position requires position_code and internal_id, with optional qualification_code. policy requires group and owner. Record actions require record_id."
+        "description": "bind/unbind require external_id and internal_id. map-position requires position_code and internal_id, with optional qualification_code. policy requires group and owner. Record actions require record_id. For new map-position callers send position_id as well as the Talent profile in internal_id."
       },
       "IntegrationResult": {
         "type": "object",
@@ -2177,6 +2445,107 @@
           "records",
           "total"
         ]
+      },
+      "Department": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "parent_id",
+          "revision"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "parent_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "format": "int64"
+          }
+        }
+      },
+      "OrganizationWriteResult": {
+        "type": "object",
+        "required": [
+          "id",
+          "revision"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "format": "int64"
+          }
+        }
+      },
+      "PositionInput": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "qualification": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 255
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "format": "int64"
+          }
+        }
+      },
+      "Position": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "qualification",
+          "revision"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "qualification": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 255
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "format": "int64"
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -2184,6 +2553,18 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "JWT"
+      }
+    },
+    "responses": {
+      "OrganizationRequestError": {
+        "description": "Request rejected",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
       }
     }
   }
