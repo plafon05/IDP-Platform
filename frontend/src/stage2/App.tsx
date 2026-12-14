@@ -2,16 +2,19 @@ import { useState } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useMutation } from '@tanstack/react-query';
 import { Alert, Button, Card, Checkbox, ConfigProvider, Form, Input, Layout, Select, Space, Spin, Table, Typography } from 'antd';
 import ruRU from 'antd/locale/ru_RU';
+import { oidcClient, type AuthConfig } from './oidc';
+import { Integrations } from './Integrations';
 
 type Identity = { account_id: string; employee_id: string; full_name: string; email: string; roles: string[]; hr_department_id: string | null };
 type Employee = { id: string; full_name: string; email: string; position: string; active: boolean; revision: number };
 type Department = { id: string; name: string };
 type EmployeeInput = {
   full_name: string; email: string; position: string; department_id?: string;
-  manager_id?: string; roles: string[]; hr_department_id?: string; active: boolean; revision?: number;
+  manager_id?: string; roles: string[]; hr_department_id?: string; active: boolean; employed?: boolean; revision?: number;
 };
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
 let accessToken: string | null = null;
+let authMode: AuthConfig['mode'] = 'LOCAL';
 let refreshPromise: Promise<void> | null = null;
 async function api<T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST', retry = true): Promise<T> {
   const response = await fetch('/api/v1' + path, {
@@ -19,7 +22,7 @@ async function api<T>(path: string, body?: unknown, method = body === undefined 
     headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (response.status === 401 && !path.startsWith('/auth/') && retry) {
+  if (response.status === 401 && authMode === 'LOCAL' && !path.startsWith('/auth/') && retry) {
     refreshPromise ??= api<{ access_token: string }>('/auth/refresh', {}, 'POST', false).then(result => { accessToken = result.access_token; }).finally(() => { refreshPromise = null; });
     await refreshPromise;
     return api<T>(path, body, method, false);
@@ -30,6 +33,7 @@ async function api<T>(path: string, body?: unknown, method = body === undefined 
       UNAUTHORIZED: 'Вход не выполнен или сессия завершена', FORBIDDEN: 'Недостаточно прав',
       INVALID_CHALLENGE: 'Ссылка уже использована или срок её действия истёк',
       RATE_LIMITED: 'Слишком много попыток. Повторите через минуту', CONFLICT: 'Данные конфликтуют с существующей записью',
+      HRIS_FIELD_OWNED: 'Этим кадровым полем управляет HRIS',
       INVALID_PASSWORD: 'Пароль должен содержать от 12 до 128 байт', VERSION_CONFLICT: 'Запись уже изменена. Обновите страницу',
     };
     throw new Error((messages[error.code as string] || 'Не удалось выполнить операцию') + ' · ' + String(error.correlation_id || ''));
@@ -69,12 +73,12 @@ function Login({ onLogin }: { onLogin: () => void }) {
     </Form>
   </Card>;
 }
-function Profile({ user, onLogout }: { user: Identity; onLogout: () => void }) {
+function Profile({ user, onLogout, corporate }: { user: Identity; onLogout: () => void; corporate: boolean }) {
   const password = useMutation({ mutationFn: (values: unknown) => api('/me/password', values), onSuccess: onLogout });
   const email = useMutation({ mutationFn: (values: unknown) => api('/me/email', values) });
   return <Space direction="vertical" style={{ width: '100%' }}>
     <Card title="Мой профиль"><Typography.Paragraph>{user.full_name}</Typography.Paragraph><Typography.Paragraph>{user.email}</Typography.Paragraph></Card>
-    <Card title="Сменить пароль"><Form layout="vertical" onFinish={v => password.mutate(v)}>
+    {!corporate && <><Card title="Сменить пароль"><Form layout="vertical" onFinish={v => password.mutate(v)}>
       <Form.Item name="current_password" label="Текущий пароль" rules={fieldRules}><Input.Password autoComplete="current-password" /></Form.Item>
       <Form.Item name="password" label="Новый пароль" rules={[{ required: true, min: 12 }]}><Input.Password autoComplete="new-password" /></Form.Item>
       <Failure error={password.error} /><Button htmlType="submit" loading={password.isPending}>Сохранить и завершить сессии</Button>
@@ -84,10 +88,10 @@ function Profile({ user, onLogout }: { user: Identity; onLogout: () => void }) {
       <Form.Item name="password" label="Текущий пароль" rules={fieldRules}><Input.Password autoComplete="current-password" /></Form.Item>
       <Failure error={email.error} />{email.isSuccess && <Alert type="success" message="На новый адрес отправлена ссылка подтверждения. До подтверждения действует прежний адрес." />}
       <Button htmlType="submit" loading={email.isPending}>Подтвердить новый адрес</Button>
-    </Form></Card>
+    </Form></Card></>}
   </Space>;
 }
-function Directory({ user }: { user: Identity }) {
+function Directory({ user, corporate }: { user: Identity; corporate: boolean }) {
   const [form] = Form.useForm<EmployeeInput>();
   const [editing, setEditing] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -118,13 +122,14 @@ function Directory({ user }: { user: Identity }) {
       <Form.Item name="manager_id" label="Руководитель"><Select allowClear showSearch filterOption={false} onSearch={setManagerSearch} options={managers.data?.items.filter(e => e.id !== editing).map(e => ({ value: e.id, label: e.full_name }))} /></Form.Item>
       <Form.Item name="roles" label="Роли — Обязательное поле" rules={fieldRules}><Select mode="multiple" options={[{ value: 'employee', label: 'Сотрудник' }, { value: 'manager', label: 'Руководитель' }, { value: 'hr_admin', label: 'HR-администратор' }]} /></Form.Item>
       <Form.Item name="hr_department_id" label="Область HR (пусто — вся организация)"><Select allowClear options={departments.data?.map(d => ({ value: d.id, label: d.name }))} /></Form.Item>
-      <Form.Item name="active" valuePropName="checked"><Checkbox>Активный сотрудник</Checkbox></Form.Item>
+      <Form.Item name="active" valuePropName="checked"><Checkbox>Разрешён доступ сотрудника</Checkbox></Form.Item>
+      {editing && <Form.Item name="employed" valuePropName="checked"><Checkbox>Трудоустроен</Checkbox></Form.Item>}
       <Form.Item name="revision" hidden><Input /></Form.Item>
       <Failure error={save.error} />
-      <Space><Button type="primary" htmlType="submit" loading={save.isPending}>{editing ? 'Сохранить изменения' : 'Создать и отправить активацию'}</Button><Button onClick={() => setOpen(false)}>Отмена</Button></Space>
+      <Space><Button type="primary" htmlType="submit" loading={save.isPending}>{editing ? 'Сохранить изменения' : corporate ? 'Создать сотрудника' : 'Создать и отправить активацию'}</Button><Button onClick={() => setOpen(false)}>Отмена</Button></Space>
     </Form>}
     <Table<Employee> rowKey="id" loading={employees.isPending} dataSource={employees.data?.items} pagination={{ current: page, pageSize, total: employees.data?.total, pageSizeOptions: [20, 50, 100], showSizeChanger: true, onChange: (nextPage, size) => { setPage(nextPage); setPageSize(size); } }} locale={{ emptyText: 'Сотрудников нет' }} columns={[
-      { title: 'ФИО', dataIndex: 'full_name' }, { title: 'Почта', dataIndex: 'email' }, { title: 'Должность', dataIndex: 'position' },
+      { title: 'ФИО', dataIndex: 'full_name', render: (name: string, row: Employee) => hr && user.hr_department_id === null ? <Space direction="vertical" size={0}>{name}<Typography.Text copyable type="secondary">{row.id}</Typography.Text></Space> : name }, { title: 'Почта', dataIndex: 'email' }, { title: 'Должность', dataIndex: 'position' },
       { title: 'Статус', render: (_, row) => row.active ? 'Активен' : 'Заблокирован' },
       ...(hr ? [{ title: 'Действия', render: (_: unknown, row: Employee) => <Button onClick={() => void edit(row.id)}>Изменить</Button> }] : []),
     ]} />
@@ -137,31 +142,64 @@ function Departments({ canCreate }: { canCreate: boolean }) {
   return <Card title="Оргструктура">{canCreate && <Form form={form} layout="vertical" onFinish={v => mutation.mutate(v)}>
     <Form.Item name="name" label="Название подразделения" rules={fieldRules}><Input /></Form.Item>
     <Button htmlType="submit" loading={mutation.isPending}>Создать подразделение</Button>
-  </Form>}<Failure error={mutation.error || list.error} /><Table<Department> rowKey="id" loading={list.isPending} dataSource={list.data} columns={[{ title: 'Подразделение', dataIndex: 'name' }]} locale={{ emptyText: 'Подразделений нет' }} /></Card>;
+  </Form>}<Failure error={mutation.error || list.error} /><Table<Department> rowKey="id" loading={list.isPending} dataSource={list.data} columns={[{ title: 'Подразделение', dataIndex: 'name', render: (name: string, row: Department) => canCreate ? <Space>{name}<Typography.Text copyable type="secondary">{row.id}</Typography.Text></Space> : name }]} locale={{ emptyText: 'Подразделений нет' }} /></Card>;
 }
-function Workspace() {
+const callbackURL = location.pathname === '/oidc/callback' ? location.href : null;
+if (callbackURL) history.replaceState(null, '', '/');
+let callbackRequest: Promise<void> | undefined;
+
+function CorporateLogin({ config, error }: { config: Extract<AuthConfig, { mode: 'OIDC' }>; error: unknown }) {
+  const login = useMutation({ mutationFn: () => oidcClient(config).signinRedirect({ nonce: crypto.randomUUID() }) });
+  return <Card title="Вход в IDP Platform" style={{ maxWidth: 460, margin: '80px auto' }}>
+    {Boolean(login.error || error) && <Alert type="error" showIcon message="Корпоративный вход не выполнен. Проверьте доступ или повторите вход." />}
+    <Button type="primary" loading={login.isPending} onClick={() => login.mutate()}>Войти через корпоративный IAM</Button>
+  </Card>;
+}
+
+function Workspace({ config }: { config: AuthConfig }) {
   const [page, setPage] = useState('profile');
   const session = useQuery({ queryKey: ['session'], queryFn: async () => {
+    if (config.mode === 'OIDC') {
+      if (callbackURL) {
+        callbackRequest ??= oidcClient(config).signinRedirectCallback(callbackURL).then(user => { accessToken = user.access_token; });
+        await callbackRequest;
+      }
+      return accessToken ? api<Identity>('/me') : null;
+    }
     if (!accessToken) { const result = await api<{ access_token: string }>('/auth/refresh', {}); accessToken = result.access_token; }
     return api<Identity>('/me');
   } });
-  const logout = async () => { await api('/auth/logout', {}).catch(() => undefined); accessToken = null; client.clear(); location.assign('/'); };
+  const logout = async () => {
+    if (config.mode === 'OIDC') await oidcClient(config).removeUser();
+    else await api('/auth/logout', {}).catch(() => undefined); accessToken = null; client.clear(); location.assign('/'); };
   if (session.isPending) return <Spin fullscreen tip="Загрузка профиля" />;
+  if (!session.data && config.mode === 'OIDC') return <CorporateLogin config={config} error={session.error} />;
   if (!session.data) return <Login onLogin={() => void client.invalidateQueries({ queryKey: ['session'] })} />;
   const user = session.data;
+  const integrations = user.roles.includes('hr_admin') && user.hr_department_id === null;
   return <Layout style={{ minHeight: '100vh' }}><Layout.Header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#fff' }}>
     <Typography.Title level={4} style={{ margin: 0 }}>IDP Platform</Typography.Title><Space><span>{user.full_name}</span><Button onClick={() => void logout()}>Выйти</Button></Space>
   </Layout.Header><Layout.Content style={{ maxWidth: 1100, width: '100%', margin: '24px auto', padding: 16 }}>
     <Space style={{ marginBottom: 20 }}><Button onClick={() => setPage('profile')}>Мой профиль</Button>
       {(user.roles.includes('hr_admin') || user.roles.includes('manager')) && <Button onClick={() => setPage('employees')}>{user.roles.includes('hr_admin') ? 'Сотрудники' : 'Команда'}</Button>}
-      {user.roles.includes('hr_admin') && <Button onClick={() => setPage('departments')}>Оргструктура</Button>}</Space>
-    {page === 'profile' && <Profile user={user} onLogout={() => void logout()} />}
-    {page === 'employees' && <Directory user={user} />}{page === 'departments' && <Departments canCreate={user.hr_department_id === null} />}
+      {user.roles.includes('hr_admin') && <Button onClick={() => setPage('departments')}>Оргструктура</Button>}
+      {integrations && <Button onClick={() => setPage('integrations')}>Интеграции</Button>}</Space>
+    {page === 'profile' && <Profile user={user} corporate={config.mode === 'OIDC'} onLogout={() => void logout()} />}
+    {page === 'employees' && <Directory user={user} corporate={config.mode === 'OIDC'} />}{page === 'departments' && <Departments canCreate={user.hr_department_id === null} />}
+    {page === 'integrations' && integrations && <Integrations request={api} />}
   </Layout.Content></Layout>;
 }
-export function App() {
+function ConfiguredApp() {
+  const config = useQuery({ queryKey: ['auth-config'], queryFn: async () => {
+    const result = await api<AuthConfig>('/auth/config');
+    authMode = result.mode;
+    return result;
+  } });
+  if (config.isPending) return <Spin fullscreen tip="Загрузка настроек входа" />;
+  if (config.error || !config.data) return <Failure error={config.error} />;
   const path = location.pathname.slice(1);
-  return <ConfigProvider locale={ruRU}><QueryClientProvider client={client}>
-    {path === 'activate' || path === 'reset' || path === 'confirm-email' ? <main style={{ maxWidth: 520, margin: '80px auto', padding: 16 }}><Challenge purpose={path} /></main> : <Workspace />}
-  </QueryClientProvider></ConfigProvider>;
+  return (config.data.mode === 'LOCAL' && (path === 'activate' || path === 'reset' || path === 'confirm-email') ? <main style={{ maxWidth: 520, margin: '80px auto', padding: 16 }}><Challenge purpose={path} /></main> : <Workspace config={config.data} />);
+}
+export function App() {
+  return <ConfigProvider locale={ruRU}><QueryClientProvider client={client}><ConfiguredApp /></QueryClientProvider></ConfigProvider>;
 }

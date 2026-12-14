@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "employee.organization_changed.v1 payload",
+  "type": "object",
+  "required": ["department_id", "name", "revision"],
+  "properties": {
+    "department_id": {"type": "string", "format": "uuid"},
+    "name": {"type": "string", "minLength": 1, "maxLength": 200},
+    "revision": {"type": "integer", "minimum": 1}
+  }
+}

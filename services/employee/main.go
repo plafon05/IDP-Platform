@@ -90,6 +90,12 @@ func main() {
 		logger.Info("bootstrap activation queued")
 		return
 	}
+	integration, err := configureHRIS(application)
+	if err != nil {
+		logger.Error("invalid HRIS configuration")
+		os.Exit(1)
+	}
+	application.hris = integration
 	mux := http.NewServeMux()
 	application.register(mux)
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) {
@@ -100,7 +106,7 @@ func main() {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		state, err := postgres.New(pool).MigrationState(ctx)
-		if err != nil || state.Dirty || state.Version != 4 {
+		if err != nil || state.Dirty || state.Version != 5 {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			json.NewEncoder(w).Encode(map[string]string{"code": "NOT_READY", "message": "Database migration unavailable", "correlation_id": r.Header.Get("X-Request-ID")})
@@ -117,6 +123,8 @@ func main() {
 	server := &http.Server{Addr: ":8080", Handler: correlation(mux), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+	importDone := make(chan struct{})
+	go func() { defer close(importDone); integration.poll(ctx) }()
 	workerDone := make(chan struct{})
 	go func() { defer close(workerDone); application.relay(ctx) }()
 	go func() {
@@ -133,6 +141,7 @@ func main() {
 		os.Exit(1)
 	}
 	<-workerDone
+	<-importDone
 }
 
 // correlation creates a server-owned request identifier for every response.

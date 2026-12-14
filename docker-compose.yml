@@ -33,6 +33,14 @@ services:
     build: ./services/employee
     environment:
       SERVICE_NAME: employee
+      AUTH_MODE: ${AUTH_MODE:-LOCAL}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_SCOPE: ${OIDC_SCOPE:-openid}
+      HRIS_URL: ${HRIS_URL:-}
+      HRIS_SOURCE: ${HRIS_SOURCE:-hris}
+      HRIS_TOKEN: ${HRIS_TOKEN:-}
+      HRIS_INTERVAL: ${HRIS_INTERVAL:-5m}
       LOCAL_KEY_ID: ${LOCAL_KEY_ID:-local-v1}
       PREVIOUS_KEY_ID: ${PREVIOUS_KEY_ID:-}
       KAFKA_BROKERS: kafka:9092
@@ -198,6 +206,11 @@ services:
     build: ./services/api-gateway
     environment:
       SERVICE_NAME: api-gateway
+      AUTH_MODE: ${AUTH_MODE:-LOCAL}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:8081}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN}
     ports:

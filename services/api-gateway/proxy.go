@@ -50,9 +50,13 @@ func employeeProxy(key *rsa.PrivateKey) (http.Handler, error) {
 	proxy.ModifyResponse = preserveCorrelation
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) { gatewayError(w, r, 503, "UNAVAILABLE") }
 	client := &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
+	oidc, err := configuredOIDC(client)
+	if err != nil {
+		return nil, err
+	}
 	origin := os.Getenv("PUBLIC_ORIGIN")
 	secret := os.Getenv("INTERNAL_SERVICE_TOKEN")
-	public := map[string]bool{"/.well-known/jwks.json": true}
+	public := map[string]bool{"/.well-known/jwks.json": true, "/api/v1/auth/config": true}
 	for _, path := range []string{"login", "refresh", "logout", "activate", "reset", "forgot-password", "confirm-email"} {
 		public["/api/v1/auth/"+path] = true
 	}
@@ -73,37 +77,55 @@ func employeeProxy(key *rsa.PrivateKey) (http.Handler, error) {
 		r.Header.Set("X-Client-IP", ip)
 		if !public[r.URL.Path] {
 			token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-			keyUnavailable := false
-			parsed, err := jwt.Parse(token, func(t *jwt.Token) (any, error) {
-				kid, _ := t.Header["kid"].(string)
-				keys, err := fetchEmployeeKeys(r.Context(), client, secret, r.Header.Get("X-Request-ID"))
+			var contextBody []byte
+			var externalSubject string
+			if oidc != nil {
+				var err error
+				externalSubject, err = oidc.verify(r.Context(), token)
 				if err != nil {
-					keyUnavailable = true
-					return nil, err
+					gatewayError(w, r, 401, "UNAUTHORIZED")
+					return
 				}
-				key, ok := keys[kid]
-				if !ok {
-					return nil, errors.New("unknown signing key")
-				}
-				return key, nil
-			}, jwt.WithValidMethods([]string{"RS256"}), jwt.WithIssuer("idp-employee"), jwt.WithAudience("idp-api"), jwt.WithExpirationRequired(), jwt.WithIssuedAt())
-			if err != nil {
-				if keyUnavailable {
+				contextBody, err = json.Marshal(map[string]string{"issuer": oidc.issuer, "subject": externalSubject})
+				if err != nil {
 					gatewayError(w, r, 503, "UNAVAILABLE")
 					return
 				}
-				gatewayError(w, r, 401, "UNAUTHORIZED")
-				return
+			} else {
+				keyUnavailable := false
+				_, err := jwt.Parse(token, func(t *jwt.Token) (any, error) {
+					kid, _ := t.Header["kid"].(string)
+					keys, err := fetchEmployeeKeys(r.Context(), client, secret, r.Header.Get("X-Request-ID"))
+					if err != nil {
+						keyUnavailable = true
+						return nil, err
+					}
+					key, ok := keys[kid]
+					if !ok {
+						return nil, errors.New("unknown signing key")
+					}
+					return key, nil
+				}, jwt.WithValidMethods([]string{"RS256"}), jwt.WithIssuer("idp-employee"), jwt.WithAudience("idp-api"), jwt.WithExpirationRequired(), jwt.WithIssuedAt())
+				if err != nil {
+					if keyUnavailable {
+						gatewayError(w, r, 503, "UNAVAILABLE")
+						return
+					}
+					gatewayError(w, r, 401, "UNAUTHORIZED")
+					return
+				}
 			}
-			claims := parsed.Claims.(jwt.MapClaims)
 			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 			defer cancel()
-			req, err := http.NewRequestWithContext(ctx, "POST", "http://employee:8080/internal/v1/auth/context", bytes.NewReader(nil))
+			req, err := http.NewRequestWithContext(ctx, "POST", "http://employee:8080/internal/v1/auth/context", bytes.NewReader(contextBody))
 			if err != nil {
 				gatewayError(w, r, 503, "UNAVAILABLE")
 				return
 			}
-			req.Header.Set("Authorization", "Bearer "+token)
+			if oidc == nil {
+				req.Header.Set("Authorization", "Bearer "+token)
+			}
+			r.Header.Del("Authorization")
 			req.Header.Set("X-Service-Token", secret)
 			req.Header.Set("X-Request-ID", r.Header.Get("X-Request-ID"))
 			resp, err := client.Do(req)
@@ -125,7 +147,12 @@ func employeeProxy(key *rsa.PrivateKey) (http.Handler, error) {
 				gatewayError(w, r, 503, "UNAVAILABLE")
 				return
 			}
-			assertion := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{"iss": "idp-gateway", "aud": "employee", "sub": claims["sub"], "sid": claims["sid"], "employee_id": actor["employee_id"], "auth_revision": actor["auth_revision"], "roles": actor["roles"], "hr_department_id": actor["hr_department_id"], "request_id": r.Header.Get("X-Request-ID"), "iat": time.Now().Unix(), "exp": time.Now().Add(30 * time.Second).Unix()})
+			claims := jwt.MapClaims{"iss": "idp-gateway", "aud": "employee", "sub": actor["account_id"], "sid": actor["session_id"], "employee_id": actor["employee_id"], "auth_revision": actor["auth_revision"], "roles": actor["roles"], "hr_department_id": actor["hr_department_id"], "request_id": r.Header.Get("X-Request-ID"), "iat": time.Now().Unix(), "exp": time.Now().Add(30 * time.Second).Unix()}
+			if oidc != nil {
+				claims["external_issuer"] = oidc.issuer
+				claims["external_subject"] = externalSubject
+			}
+			assertion := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
 			signed, err := assertion.SignedString(key)
 			if err != nil {
 				gatewayError(w, r, 503, "UNAVAILABLE")
@@ -167,6 +194,10 @@ func fetchEmployeeKeys(ctx context.Context, client *http.Client, secret, cid str
 	if response.StatusCode != 200 {
 		return nil, errors.New("key source unavailable")
 	}
+	return decodeRSAKeys(response.Body, true)
+}
+
+func decodeRSAKeys(body io.Reader, strict bool) (map[string]*rsa.PublicKey, error) {
 	var document struct {
 		Keys []struct {
 			Kty string
@@ -177,12 +208,15 @@ func fetchEmployeeKeys(ctx context.Context, client *http.Client, secret, cid str
 			E   string
 		}
 	}
-	if err = json.NewDecoder(io.LimitReader(response.Body, 65536)).Decode(&document); err != nil {
+	if err := json.NewDecoder(io.LimitReader(body, 65536)).Decode(&document); err != nil {
 		return nil, err
 	}
 	keys := make(map[string]*rsa.PublicKey)
 	for _, key := range document.Keys {
-		if key.Kty != "RSA" || key.Alg != "RS256" || key.Use != "sig" || key.Kid == "" {
+		if key.Kty != "RSA" || key.Alg != "RS256" && (strict || key.Alg != "") || key.Use != "sig" && (strict || key.Use != "") || key.Kid == "" {
+			if !strict {
+				continue
+			}
 			return nil, errors.New("invalid key set")
 		}
 		modulus, err := base64.RawURLEncoding.DecodeString(key.N)
@@ -197,6 +231,9 @@ func fetchEmployeeKeys(ctx context.Context, client *http.Client, secret, cid str
 		n := new(big.Int).SetBytes(modulus)
 		if n.BitLen() < 2048 || n.BitLen() > 8192 || e < 3 || e > 2147483647 {
 			return nil, errors.New("invalid RSA key")
+		}
+		if keys[key.Kid] != nil {
+			return nil, errors.New("duplicate kid")
 		}
 		keys[key.Kid] = &rsa.PublicKey{N: n, E: int(e)}
 	}

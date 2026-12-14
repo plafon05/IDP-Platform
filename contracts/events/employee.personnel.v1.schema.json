@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "employee.hired.v1 / employee.updated.v1 / employee.deactivated.v1 payload",
+  "type": "object",
+  "required": ["employee_id", "hire_id", "department_id", "manager_id", "position", "active", "auth_revision"],
+  "properties": {
+    "employee_id": {"type": "string", "format": "uuid"},
+    "hire_id": {"type": "string", "format": "uuid"},
+    "department_id": {"type": ["string", "null"], "format": "uuid"},
+    "manager_id": {"type": ["string", "null"], "format": "uuid"},
+    "position": {"type": "string"},
+    "position_profile_id": {"type": ["string", "null"], "format": "uuid"},
+    "active": {"type": "boolean"},
+    "employed": {"type": "boolean"},
+    "auth_revision": {"type": "integer", "minimum": 1}
+  }
+}

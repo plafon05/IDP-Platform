@@ -16,7 +16,7 @@ for service in services:
     # An authenticated SQL query verifies the app role, migration and both tables.
     result = run("exec", "-T", service+"-db", "sh", "-ec",
                  'PGPASSWORD="$APP_PASSWORD" psql -h "$HOSTNAME" -U '+role+' -d '+role+' -Atc "SELECT version,dirty FROM schema_migrations; SELECT count(*) FROM outbox; SELECT count(*) FROM processed_events;"')
-    expected_version = "4|f" if service == "employee" else "2|f" if service == "notification" else "1|f"
+    expected_version = "5|f" if service == "employee" else "2|f" if service == "notification" else "1|f"
     assert result.stdout.decode().splitlines()[0] == expected_version
     denied = run("exec", "-T", service+"-db", "sh", "-ec",
                  'PGPASSWORD="$APP_PASSWORD" psql -h "$HOSTNAME" -U '+role+' -d '+role+' -c "CREATE ROLE forbidden;"', check=False)

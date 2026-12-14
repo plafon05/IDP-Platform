@@ -1,8 +1,8 @@
 {
   "openapi": "3.0.3",
   "info": {
-    "title": "Employee LOCAL API",
-    "version": "0.2.0"
+    "title": "Employee API",
+    "version": "0.3.0"
   },
   "paths": {
     "/api/v1/auth/login": {
@@ -1525,6 +1525,182 @@
           }
         }
       }
+    },
+    "/api/v1/auth/config": {
+      "get": {
+        "operationId": "getAuthConfig",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Active authentication mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthConfig"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations": {
+      "get": {
+        "operationId": "getIntegrations",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Global HR administrators only. Records requiring review, ordered newest first. Page size is 20.",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Integration status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/actions": {
+      "post": {
+        "operationId": "manageIntegrations",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Global HR administrators only. The sync action queues a pull. Record actions reevaluate a stored snapshot in a local transaction.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntegrationAction"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Accepted or evaluated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1585,6 +1761,10 @@
           "revision": {
             "type": "integer",
             "format": "int64"
+          },
+          "employed": {
+            "type": "boolean",
+            "description": "Optional employment state on update, independent from the active access flag. For HRIS-owned employment this field may only echo the current value."
           }
         }
       },
@@ -1754,6 +1934,245 @@
             "format": "int64"
           }
         }
+      },
+      "AuthConfig": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "LOCAL"
+                ]
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "OIDC"
+                ]
+              },
+              "authority": {
+                "type": "string",
+                "format": "uri"
+              },
+              "client_id": {
+                "type": "string"
+              },
+              "scope": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "mode",
+              "authority",
+              "client_id",
+              "scope"
+            ]
+          }
+        ]
+      },
+      "IntegrationAction": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "sync",
+              "bind-iam",
+              "unbind-iam",
+              "bind-employee",
+              "bind-department",
+              "map-position",
+              "policy",
+              "retry-record",
+              "create-record",
+              "accept-local"
+            ]
+          },
+          "external_id": {
+            "type": "string",
+            "maxLength": 255,
+            "description": "Provider employee ID, department ID or OIDC subject, depending on the action"
+          },
+          "internal_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Internal Employee, department or Talent profile UUID, depending on the action"
+          },
+          "position_code": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "qualification_code": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "group": {
+            "type": "string",
+            "enum": [
+              "name",
+              "organization",
+              "position",
+              "employment"
+            ]
+          },
+          "owner": {
+            "type": "string",
+            "enum": [
+              "LOCAL",
+              "HRIS"
+            ]
+          },
+          "record_id": {
+            "type": "string",
+            "maxLength": 255
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false,
+        "description": "bind/unbind require external_id and internal_id. map-position requires position_code and internal_id, with optional qualification_code. policy requires group and owner. Record actions require record_id."
+      },
+      "IntegrationResult": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "applied",
+              "obsolete",
+              "conflict",
+              "difference",
+              "resolved"
+            ]
+          },
+          "detail": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "IntegrationStatus": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "state": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string"
+              },
+              "attempted_at": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true
+              },
+              "successful_at": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true
+              },
+              "operation_id": {
+                "type": "string",
+                "nullable": true
+              },
+              "error_code": {
+                "type": "string",
+                "nullable": true
+              },
+              "running": {
+                "type": "boolean"
+              }
+            },
+            "nullable": true
+          },
+          "policies": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "LOCAL",
+                "HRIS"
+              ]
+            }
+          },
+          "records": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "record_id": {
+                  "type": "string"
+                },
+                "external_id": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "conflict",
+                    "difference"
+                  ]
+                },
+                "payload": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "detail": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "received_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "record_id",
+                "external_id",
+                "status",
+                "payload",
+                "detail",
+                "received_at"
+              ]
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "source",
+          "enabled",
+          "issuer",
+          "state",
+          "policies",
+          "records",
+          "total"
+        ]
       }
     },
     "securitySchemes": {

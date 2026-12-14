@@ -1,0 +1,64 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "HRIS delta pull adapter",
+    "version": "1.0.0",
+    "description": "The provider implements this contract or is translated to it by an organization-specific adapter."
+  },
+  "paths": {
+    "/changes": {
+      "get": {
+        "operationId": "fetchChanges",
+        "parameters": [
+          {"name":"cursor","in":"query","required":true,"schema":{"type":"string","maxLength":2048},"description":"Empty on the initial pull. Otherwise use the previous opaque next_cursor."}
+        ],
+        "security": [{"bearerAuth":[]}, {}],
+        "responses": {
+          "200": {
+            "description":"One page, at most 1 MiB. When has_more is true or records is nonempty, next_cursor must be nonempty and differ from cursor.",
+            "content":{"application/json":{"schema":{"$ref":"#/components/schemas/Page"}}}
+          },
+          "default": {"description":"Non-200 status. The current page checkpoint remains unchanged."}
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes":{"bearerAuth":{"type":"http","scheme":"bearer"}},
+    "schemas": {
+      "Key":{"type":"string","minLength":1,"maxLength":255},
+      "Record":{
+        "type":"object",
+        "description":"A complete snapshot. record_id is immutable across delivery attempts. version increases for each (target, external_id). Dependencies should precede referenced employee records.",
+        "required":["record_id","target","external_id","version","name"],
+        "oneOf":[
+          {"properties":{"target":{"type":"string","enum":["ORGANIZATION"]}}},
+          {"properties":{"target":{"type":"string","enum":["EMPLOYEE"]}},"required":["department_id","position_code","hire_key","employed"]}
+        ],
+        "properties":{
+          "record_id":{"$ref":"#/components/schemas/Key"},
+          "target":{"type":"string","enum":["ORGANIZATION","EMPLOYEE"]},
+          "external_id":{"$ref":"#/components/schemas/Key"},
+          "version":{"type":"integer","format":"int64","minimum":1},
+          "name":{"type":"string","minLength":1,"maxLength":200},
+          "email":{"type":"string","format":"email","maxLength":254},
+          "department_id":{"$ref":"#/components/schemas/Key"},
+          "manager_id":{"type":"string","maxLength":255,"description":"Missing or empty means no direct manager."},
+          "position_code":{"type":"string","minLength":1,"maxLength":200},
+          "qualification_code":{"type":"string","maxLength":255,"description":"Missing or empty means no separate qualification code."},
+          "hire_key":{"$ref":"#/components/schemas/Key"},
+          "employed":{"type":"boolean"}
+        }
+      },
+      "Page":{
+        "type":"object",
+        "required":["records","next_cursor","has_more"],
+        "properties":{
+          "records":{"type":"array","maxItems":100,"items":{"$ref":"#/components/schemas/Record"}},
+          "next_cursor":{"type":"string","maxLength":2048},
+          "has_more":{"type":"boolean"}
+        }
+      }
+    }
+  }
+}
