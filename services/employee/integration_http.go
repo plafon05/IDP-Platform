@@ -173,6 +173,13 @@ func (a *app) applyIntegrationAction(ctx context.Context, tx pgx.Tx, in integrat
 		if !externalKey(in.Position) || len(in.Position) > 200 || in.Qualification != "" && !externalKey(in.Qualification) || !uuidField(in.InternalID) {
 			return nil, errIntegrationInput
 		}
+		found, checkErr := checkTalentProfile(ctx, in.InternalID)
+		if checkErr != nil {
+			return nil, checkErr
+		}
+		if !found {
+			return nil, errIntegrationInput
+		}
 		_, err = tx.Exec(ctx, `INSERT INTO position_profile_mappings(source,position_code,qualification_code,profile_id) VALUES($1,$2,$3,$4)
   ON CONFLICT(source,position_code,qualification_code) DO UPDATE SET profile_id=excluded.profile_id`, source, in.Position, in.Qualification, in.InternalID)
 	case "policy":

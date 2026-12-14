@@ -1765,6 +1765,10 @@
           "employed": {
             "type": "boolean",
             "description": "Optional employment state on update, independent from the active access flag. For HRIS-owned employment this field may only echo the current value."
+          },
+          "position_profile_id": {
+            "type": "string",
+            "description": "Published Talent profile UUID. An explicit empty string clears the mapping. Omit to keep it when the position is unchanged."
           }
         }
       },

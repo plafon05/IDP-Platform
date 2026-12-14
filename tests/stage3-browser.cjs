@@ -2,7 +2,7 @@
 const { chromium } = require('playwright');
 const { readFile } = require('node:fs/promises');
 const assert = require('node:assert/strict');
-const app = 'http://localhost:8081';
+const app = process.env.STAGE3_ORIGIN || 'http://localhost:8081';
 
 (async () => {
   const browser = await chromium.launch({
@@ -12,13 +12,29 @@ const app = 'http://localhost:8081';
   try {
     if (process.argv[2] === 'bind') {
       const page = await browser.newPage();
-      const credentials = JSON.parse(await readFile('/tmp/idp-test-credentials.json', 'utf8'));
+      const credentials = JSON.parse(await readFile(process.env.STAGE3_CREDENTIALS || '/tmp/idp-test-credentials.json', 'utf8'));
+      const loginResponse = page.waitForResponse(response => response.url() === app + '/api/v1/auth/login' && response.ok());
       const identityResponse = page.waitForResponse(response => response.url() === app + '/api/v1/me' && response.ok());
       await page.goto(app);
       await page.getByLabel('Электронная почта', { exact: true }).fill(credentials.email);
       await page.getByLabel('Пароль', { exact: true }).fill(credentials.password);
       await page.getByRole('button', { name: 'Войти', exact: true }).click();
       const identity = await (await identityResponse).json();
+      const { access_token: token } = await (await loginResponse).json();
+      async function catalogPost(path, data) {
+        const response = await page.request.post(app + '/api/v1/talent/' + path, {
+          headers: { Origin: app, Authorization: 'Bearer ' + token }, data,
+        });
+        assert.equal(response.status(), 201);
+        return response.json();
+      }
+      const group = await catalogPost('groups', { name: 'HRIS fixture' });
+      const competency = await catalogPost('competencies', {
+        name: 'HRIS fixture skill', group_id: group.id, levels: ['Works with guidance', 'Works independently'],
+      });
+      await catalogPost('position-profiles', {
+        name: 'HRIS fixture Developer', requirements: [{ competency_id: competency.id, level: 2 }],
+      });
       await page.getByRole('button', { name: 'Интеграции' }).click();
       await page.getByLabel('Тип сопоставления').press('ArrowDown');
       await page.getByText('Привязать аккаунт IAM', { exact: true }).click();
@@ -33,7 +49,8 @@ const app = 'http://localhost:8081';
       await page.getByText('Должность и квалификация HRIS', { exact: true }).click();
       await page.getByLabel('Код должности HRIS').fill('dev');
       await page.getByLabel('Код квалификации HRIS').fill('senior');
-      await page.getByLabel('UUID профиля Talent').fill('f24e35d1-e5b8-4147-a892-98e57fefdb31');
+      await page.getByLabel('Профиль должности Talent').press('ArrowDown');
+      await page.getByText('HRIS fixture Developer', { exact: true }).click();
       const mapped = page.waitForResponse(response => response.url() === app + '/api/v1/integrations/actions' && response.ok());
       await page.getByRole('button', { name: 'Сохранить сопоставление' }).click();
       await mapped;
@@ -41,8 +58,16 @@ const app = 'http://localhost:8081';
       await employee.getByRole('button', { name: 'Создать новую запись' }).click();
       await employee.waitFor({ state: 'detached' });
       await page.getByRole('button', { name: 'Сотрудники', exact: true }).click();
-      await page.getByRole('cell', { name: 'hris-developer@example.test', exact: true }).waitFor();
-      console.log('HR bound the IAM identity and resolved HRIS records from LOCAL');
+      const imported = page.getByRole('row').filter({ hasText: 'hris-developer@example.test' });
+      await imported.getByRole('button', { name: 'Профиль развития' }).click();
+      for (let attempt = 0; attempt < 20; attempt++) {
+        if (await page.getByText('Текущий профиль · HRIS fixture Developer · версия 1', { exact: true }).count()) break;
+        await page.waitForTimeout(500);
+        const refresh = page.getByRole('button', { name: 'Обновить', exact: true });
+        if (await refresh.count()) await refresh.click();
+      }
+      await page.getByText('Текущий профиль · HRIS fixture Developer · версия 1', { exact: true }).waitFor();
+      console.log('HR bound the IAM identity and checked the HRIS position mapping in Talent');
       return;
     }
     for (const [account, works] of [['Unlinked employee', false], ['Invalid nonce', false], ['Invalid state', false], ['Linked employee', true]]) {

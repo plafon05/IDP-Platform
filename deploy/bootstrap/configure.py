@@ -23,6 +23,8 @@ defaults = {
 }
 for service in ("EMPLOYEE","TALENT","DEVELOPMENT_PLAN","NOTIFICATION","ANALYTICS"):
     defaults[service+"_DB_PASSWORD"]=secrets.token_hex(24)
+for link in ("TALENT_GATEWAY", "TALENT_EMPLOYEE", "EMPLOYEE_TALENT"):
+    defaults[link+"_TOKEN"] = secrets.token_hex(32)
 for principal in ("ADMIN", "EMPLOYEE", "NOTIFICATION", "TALENT"):
     defaults["KAFKA_"+principal+"_PASSWORD"] = secrets.token_hex(24)
 for key, value in defaults.items():

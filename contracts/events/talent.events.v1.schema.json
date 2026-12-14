@@ -1,0 +1,343 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "talent.events.v1",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.schema.json"
+    }
+  ],
+  "oneOf": [
+    {
+      "properties": {
+        "event_type": {
+          "const": "talent.competency_changed.v1"
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "competency_id",
+            "group_id",
+            "name",
+            "author_id"
+          ],
+          "properties": {
+            "competency_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "group_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "author_id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "talent.profile_changed.v1"
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "profile_id",
+            "version",
+            "requirements",
+            "author_id"
+          ],
+          "properties": {
+            "profile_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "requirements": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "competency_id",
+                  "level"
+                ],
+                "properties": {
+                  "competency_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "level": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 20
+                  }
+                }
+              }
+            },
+            "author_id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "talent.career_goal_changed.v1"
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "profile_id",
+            "version",
+            "employee_id",
+            "author_id"
+          ],
+          "properties": {
+            "profile_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "author_id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "talent.competency_level_changed.v1"
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "employee_id",
+            "author_id",
+            "competency_id",
+            "level",
+            "mode",
+            "record_id",
+            "profile_id",
+            "profile_version",
+            "resolves_id",
+            "method",
+            "assessed_at"
+          ],
+          "properties": {
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "author_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "competency_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "level": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "mode": {
+              "const": "final"
+            },
+            "record_id": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "profile_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "profile_version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "resolves_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "method": {
+              "const": "manager"
+            },
+            "assessed_at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "talent.competency_level_pending.v1"
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "employee_id",
+            "author_id",
+            "competency_id",
+            "level",
+            "mode",
+            "record_id",
+            "profile_id",
+            "profile_version",
+            "resolves_id",
+            "method",
+            "assessed_at"
+          ],
+          "properties": {
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "author_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "competency_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "level": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "mode": {
+              "const": "pending"
+            },
+            "record_id": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "profile_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "profile_version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "resolves_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "method": {
+              "const": "manager"
+            },
+            "assessed_at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "talent.competency_level_rejected.v1"
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "employee_id",
+            "author_id",
+            "competency_id",
+            "level",
+            "mode",
+            "record_id",
+            "profile_id",
+            "profile_version",
+            "resolves_id",
+            "method",
+            "assessed_at"
+          ],
+          "properties": {
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "author_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "competency_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "level": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "mode": {
+              "const": "rejected"
+            },
+            "record_id": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "profile_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "profile_version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "resolves_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "method": {
+              "const": "manager"
+            },
+            "assessed_at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,10 +1,14 @@
 version: "2"
 sql:
   - engine: postgresql
-    schema: queries/schema.sql
-    queries: queries/readiness.sql
+    schema:
+      - queries/schema.sql
+      - migrations
+    queries: queries
     gen:
       go:
         package: postgres
         out: internal/infrastructure/postgres
         sql_package: pgx/v5
+        omit_unused_structs: true
+        emit_pointers_for_null_types: true

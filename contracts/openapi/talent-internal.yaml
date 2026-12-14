@@ -1,0 +1,120 @@
+openapi: 3.0.3
+info:
+  title: Employee and Talent internal integration
+  version: 1.0.0
+paths:
+  /internal/v1/auth/scope:
+    servers:
+      - url: http://employee:8080
+    post:
+      summary: Revalidate a Talent actor and optional target in Employee
+      security:
+        - serviceToken: []
+          actorAssertion: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                employee_id: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Current actor and permissions. With an employee ID, Employee also returns the current record revision.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [actor_id]
+                properties:
+                  actor_id: {type: string, format: uuid}
+                  catalog_admin: {type: boolean}
+                  revision: {type: integer, format: int64, minimum: 1}
+                  can_self: {type: boolean}
+                  can_assess: {type: boolean}
+        '400': {description: Invalid target ID}
+        '401': {description: Service identity or actor could not be authenticated}
+        '403': {description: Current authorization denied}
+        '503': {description: Employee failed to resolve scope}
+  /internal/v1/talent/snapshot/{kind}:
+    servers:
+      - url: http://employee:8080
+    get:
+      summary: Read up to 200 snapshots sorted by the corresponding aggregate UUID
+      security:
+        - serviceToken: []
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema: {type: string, enum: [personnel, departments]}
+        - name: after
+          in: query
+          description: Last UUID of the preceding page. Omit for the first page.
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Snapshot page of the requested kind. An empty page completes the scan.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  oneOf:
+                    - $ref: '#/components/schemas/Personnel'
+                    - $ref: '#/components/schemas/Department'
+        '400': {description: Invalid cursor}
+        '401': {description: Service identity could not be authenticated}
+        '404': {description: Unknown snapshot kind}
+        '503': {description: Employee snapshot unavailable}
+  /internal/v1/position-profiles/{id}:
+    servers:
+      - url: http://talent:8080
+    get:
+      summary: Verify an explicit Employee mapping against a published Talent profile
+      security:
+        - serviceToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '204': {description: Profile exists}
+        '400': {description: Invalid ID}
+        '401': {description: Service identity could not be authenticated}
+        '404': {description: Profile does not exist}
+        '503': {description: Profile validation unavailable}
+components:
+  securitySchemes:
+    serviceToken:
+      type: apiKey
+      in: header
+      name: X-Service-Token
+      description: Dedicated credential for the calling service and direction.
+    actorAssertion:
+      type: apiKey
+      in: header
+      name: X-Actor-Assertion
+      description: Gateway-signed JWT with Talent audience. Employee revalidates the represented identity and roles.
+  schemas:
+    Personnel:
+      type: object
+      required: [employee_id, hire_id, department_id, manager_id, position, position_profile_id, active, auth_revision]
+      properties:
+        employee_id: {type: string, format: uuid}
+        hire_id: {type: string, format: uuid}
+        department_id: {type: string, format: uuid, nullable: true}
+        manager_id: {type: string, format: uuid, nullable: true}
+        position: {type: string}
+        position_profile_id: {type: string, format: uuid, nullable: true}
+        active: {type: boolean}
+        auth_revision: {type: integer, minimum: 1, format: int64}
+    Department:
+      type: object
+      required: [department_id, name, revision]
+      properties:
+        department_id: {type: string, format: uuid}
+        name: {type: string}
+        revision: {type: integer, minimum: 1, format: int64}
