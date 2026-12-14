@@ -106,6 +106,10 @@ func TestPersonnelIntegrationsPostgres(t *testing.T) {
 			changed := employee
 			changed.RecordID, changed.Version, changed.Name = "employee-update", 2, "Updated Person"
 			_ = json.NewEncoder(w).Encode(hrisPage{[]hrisRecord{changed}, "page-3", &more})
+		case 7:
+			existing := employee
+			existing.RecordID, existing.ExternalID, existing.Name, existing.Email = "existing-employee", "employee-2", "Linked Person", "external-email@example.test"
+			_ = json.NewEncoder(w).Encode(hrisPage{[]hrisRecord{existing}, "page-6", &more})
 		case 6:
 			termination := employee
 			termination.RecordID, termination.Version, termination.HireKey, termination.Employed = "employee-termination", 4, "hire-2", &terminated
@@ -250,6 +254,29 @@ func TestPersonnelIntegrationsPostgres(t *testing.T) {
 	if _, err = workerApp.loadExternal(ctx, external); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("terminated identity: %v", err)
 	}
+	var existingID, originalHire string
+	check(t, db.QueryRow(ctx, `WITH new_employee AS (INSERT INTO employees(full_name) VALUES('Existing Person') RETURNING id,hire_id),
+      new_account AS (INSERT INTO accounts(employee_id,email,confirmed) SELECT id,'existing@example.test',true FROM new_employee RETURNING id),
+      new_role AS (INSERT INTO role_assignments(account_id,role) SELECT id,'manager' FROM new_account)
+      SELECT id::text,hire_id::text FROM new_employee`).Scan(&existingID, &originalHire))
+	run(integrationAction{Action: "bind-employee", ExternalID: "employee-2", InternalID: existingID})
+	current.Store(7)
+	check(t, h.RunImportCycle(ctx, "link-existing"))
+	var linkedID, linkedHire, email string
+	var manager bool
+	check(t, db.QueryRow(ctx, `SELECT e.id::text,h.hire_id::text,a.email,
+     EXISTS(SELECT 1 FROM role_assignments WHERE account_id=a.id AND role='manager')
+     FROM external_employee_mappings m JOIN employees e ON e.id=m.employee_id
+     JOIN hris_hires h ON h.source=m.source AND h.external_id=m.external_id AND h.hire_key=m.last_hire_key
+     JOIN accounts a ON a.employee_id=e.id WHERE m.source=$1 AND m.external_id='employee-2'`, h.source).Scan(&linkedID, &linkedHire, &email, &manager))
+	if linkedID != existingID || linkedHire != originalHire || email != "existing@example.test" || !manager {
+		t.Fatal("linking changed a local identity, hire or account attribute")
+	}
+	check(t, db.QueryRow(ctx, "SELECT count(*) FROM outbox WHERE aggregate_id=$1 AND event_type='employee.hired.v1'", existingID).Scan(&hires))
+	if hires != 0 {
+		t.Fatal("linking emitted a spurious hire")
+	}
+
 	_, err = db.Exec(ctx, "UPDATE employees SET active=false,hris_employed=true WHERE id=$1", employeeID)
 	check(t, err)
 	if _, err = workerApp.loadExternal(ctx, external); !errors.Is(err, pgx.ErrNoRows) {
