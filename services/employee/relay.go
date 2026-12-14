@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/segmentio/kafka-go"
+	"github.com/segmentio/kafka-go/sasl/plain"
 	"log/slog"
 	"os"
 	"strings"
@@ -11,7 +12,9 @@ import (
 )
 
 func (a *app) relay(ctx context.Context) {
-	writer := &kafka.Writer{Addr: kafka.TCP(strings.Split(os.Getenv("KAFKA_BROKERS"), ",")...), RequiredAcks: kafka.RequireAll, WriteTimeout: 5 * time.Second}
+	transport := &kafka.Transport{SASL: plain.Mechanism{Username: "employee", Password: os.Getenv("KAFKA_PASSWORD")}}
+	defer transport.CloseIdleConnections()
+	writer := &kafka.Writer{Transport: transport, Balancer: &kafka.Hash{}, Addr: kafka.TCP(strings.Split(os.Getenv("KAFKA_BROKERS"), ",")...), RequiredAcks: kafka.RequireAll, WriteTimeout: 5 * time.Second}
 	defer writer.Close()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()

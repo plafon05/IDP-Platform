@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/segmentio/kafka-go"
+	"github.com/segmentio/kafka-go/sasl/plain"
 	"log/slog"
 	"mime"
 	"net"
@@ -32,7 +33,7 @@ type mailEvent struct {
 }
 
 func consumeMail(ctx context.Context, db *pgxpool.Pool) {
-	reader := kafka.NewReader(kafka.ReaderConfig{Brokers: strings.Split(os.Getenv("KAFKA_BROKERS"), ","), Topic: "employee.auth-mail", GroupID: "notification-auth-mail-v1", MaxBytes: 1e6, CommitInterval: 0})
+	reader := kafka.NewReader(kafka.ReaderConfig{Dialer: &kafka.Dialer{Timeout: 5 * time.Second, SASLMechanism: plain.Mechanism{Username: "notification", Password: os.Getenv("KAFKA_PASSWORD")}}, Brokers: strings.Split(os.Getenv("KAFKA_BROKERS"), ","), Topic: "employee.auth-mail", GroupID: "notification-auth-mail-v1", MaxBytes: 1e6, CommitInterval: 0})
 	defer reader.Close()
 	for ctx.Err() == nil {
 		message, err := reader.FetchMessage(ctx)

@@ -44,6 +44,7 @@ services:
       LOCAL_KEY_ID: ${LOCAL_KEY_ID:-local-v1}
       PREVIOUS_KEY_ID: ${PREVIOUS_KEY_ID:-}
       KAFKA_BROKERS: kafka:9092
+      KAFKA_PASSWORD: ${KAFKA_EMPLOYEE_PASSWORD:?Set KAFKA_EMPLOYEE_PASSWORD}
       ACCESS_TTL: ${ACCESS_TTL:-15m}
       REFRESH_TTL: ${REFRESH_TTL:-168h}
       SESSION_TTL: ${SESSION_TTL:-720h}
@@ -53,6 +54,8 @@ services:
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN}
       DATABASE_URL: postgres://employee:${EMPLOYEE_DB_PASSWORD}@employee-db:5432/employee?sslmode=disable
     depends_on:
+      kafka-init:
+        condition: service_completed_successfully
       employee-migrate:
         condition: service_completed_successfully
       employee-db:
@@ -154,6 +157,7 @@ services:
     environment:
       SERVICE_NAME: notification
       KAFKA_BROKERS: kafka:9092
+      KAFKA_PASSWORD: ${KAFKA_NOTIFICATION_PASSWORD:?Set KAFKA_NOTIFICATION_PASSWORD}
       SMTP_HOST: mailpit
       SMTP_PORT: "1025"
       SMTP_FROM: noreply@idp.local
@@ -161,6 +165,8 @@ services:
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN}
       DATABASE_URL: postgres://notification:${NOTIFICATION_DB_PASSWORD}@notification-db:5432/notification?sslmode=disable
     depends_on:
+      kafka-init:
+        condition: service_completed_successfully
       notification-migrate:
         condition: service_completed_successfully
       notification-db:
@@ -221,11 +227,24 @@ services:
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENERS: BROKER://:9092,CONTROLLER://127.0.0.1:9093
+      KAFKA_ADVERTISED_LISTENERS: BROKER://kafka:9092
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
-      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,BROKER:SASL_PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: BROKER
+      KAFKA_SASL_ENABLED_MECHANISMS: PLAIN
+      KAFKA_SASL_MECHANISM_INTER_BROKER_PROTOCOL: PLAIN
+      KAFKA_LISTENER_NAME_BROKER_PLAIN_SASL_JAAS_CONFIG: >-
+        org.apache.kafka.common.security.plain.PlainLoginModule required
+        username="admin" password="${KAFKA_ADMIN_PASSWORD:?Set KAFKA_ADMIN_PASSWORD}"
+        user_admin="${KAFKA_ADMIN_PASSWORD}" user_employee="${KAFKA_EMPLOYEE_PASSWORD}"
+        user_notification="${KAFKA_NOTIFICATION_PASSWORD}" user_talent="${KAFKA_TALENT_PASSWORD}";
+      KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+      KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND: "false"
+      KAFKA_SUPER_USERS: "User:admin;User:ANONYMOUS"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: 720
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@127.0.0.1:9093
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
@@ -259,15 +278,11 @@ services:
   kafka-init:
     networks: [auth-events]
     image: apache/kafka:3.9.1
-    entrypoint: ["/bin/bash", "-ec"]
-    command:
-      - |
-        until /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list; do sleep 2; done
-        for topic in employee.auth-mail employee.events.v1 talent.events.v1 development.events.v1 notification.commands.v1; do
-          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$topic --partitions 3 --replication-factor 1
-        done
-        /opt/kafka/bin/kafka-configs.sh --bootstrap-server kafka:9092 --alter --entity-type topics --entity-name employee.auth-mail --add-config retention.ms=86400000
-
+    entrypoint: ["/bin/bash", "/kafka-init.sh"]
+    environment:
+      KAFKA_ADMIN_PASSWORD: ${KAFKA_ADMIN_PASSWORD}
+    volumes:
+      - ./deploy/bootstrap/kafka-init.sh:/kafka-init.sh:ro
     depends_on:
       - kafka
   web:

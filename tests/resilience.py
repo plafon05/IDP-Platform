@@ -45,11 +45,11 @@ finally:
 before=count("SELECT count(*) FROM delivery_jobs;","unused")
 run("stop","notification")
 try:
-    run("exec","-T","kafka","/opt/kafka/bin/kafka-consumer-groups.sh","--bootstrap-server","kafka:9092","--group","notification-auth-mail-v1","--topic","employee.auth-mail","--reset-offsets","--to-earliest","--execute")
+    run("run","--rm","-T","--no-deps","kafka-init","consumer-groups","--group","notification-auth-mail-v1","--topic","employee.auth-mail","--reset-offsets","--to-earliest","--execute")
 finally:
     run("start","notification")
 for _ in range(30):
-    output=run("exec","-T","kafka","/opt/kafka/bin/kafka-consumer-groups.sh","--bootstrap-server","kafka:9092","--group","notification-auth-mail-v1","--describe")
+    output=run("run","--rm","-T","--no-deps","kafka-init","consumer-groups","--group","notification-auth-mail-v1","--describe")
     lags=[int(parts[5]) for line in output.splitlines() if (parts:=line.split()) and parts[0]=="notification-auth-mail-v1" and len(parts)>5 and parts[5].isdigit()]
     if len(lags)==3 and sum(lags)==0:break
     time.sleep(2)
