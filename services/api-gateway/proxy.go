@@ -54,6 +54,10 @@ func employeeProxy(key *rsa.PrivateKey) (http.Handler, error) {
 	talentProxy := httputil.NewSingleHostReverseProxy(talentTarget)
 	talentProxy.ModifyResponse = preserveCorrelation
 	talentProxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) { gatewayError(w, r, 503, "UNAVAILABLE") }
+	developmentTarget, _ := url.Parse("http://development-plan:8080")
+	developmentProxy := httputil.NewSingleHostReverseProxy(developmentTarget)
+	developmentProxy.ModifyResponse = preserveCorrelation
+	developmentProxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) { gatewayError(w, r, 503, "UNAVAILABLE") }
 	proxy.ModifyResponse = preserveCorrelation
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) { gatewayError(w, r, 503, "UNAVAILABLE") }
 	client := &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
@@ -158,6 +162,9 @@ func employeeProxy(key *rsa.PrivateKey) (http.Handler, error) {
 			if strings.HasPrefix(r.URL.Path, "/api/v1/talent/") {
 				audience = "talent"
 			}
+			if strings.HasPrefix(r.URL.Path, "/api/v1/development/") {
+				audience = "development-plan"
+			}
 			claims := jwt.MapClaims{"iss": "idp-gateway", "aud": audience, "sub": actor["account_id"], "sid": actor["session_id"], "employee_id": actor["employee_id"], "auth_revision": actor["auth_revision"], "roles": actor["roles"], "hr_department_id": actor["hr_department_id"], "request_id": r.Header.Get("X-Request-ID"), "iat": time.Now().Unix(), "exp": time.Now().Add(30 * time.Second).Unix()}
 			if oidc != nil {
 				claims["external_issuer"] = oidc.issuer
@@ -170,6 +177,11 @@ func employeeProxy(key *rsa.PrivateKey) (http.Handler, error) {
 				return
 			}
 			r.Header.Set("X-Actor-Assertion", signed)
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/v1/development/") {
+			r.Header.Set("X-Service-Token", os.Getenv("DEVELOPMENT_GATEWAY_TOKEN"))
+			developmentProxy.ServeHTTP(w, r)
+			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/v1/talent/") {
 			r.Header.Set("X-Service-Token", os.Getenv("TALENT_GATEWAY_TOKEN"))

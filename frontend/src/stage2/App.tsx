@@ -7,6 +7,7 @@ import { Integrations } from './Integrations';
 import { Departments, Positions } from './Organization';
 import { positionLabel, type Department, type Position } from './organizationTypes';
 import { TalentCatalog } from '../talent/Catalog';
+import { Development } from '../development/Development';
 import { PersonTalent } from '../talent/Profile';
 import { catalogKey, catalogPath, type Catalog } from '../talent/api';
 
@@ -23,8 +24,8 @@ let refreshPromise: Promise<void> | null = null;
 async function api<T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST', retry = true): Promise<T> {
   const response = await fetch('/api/v1' + path, {
     method, credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}) },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: { ...(body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}) },
+    body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
   });
   if (response.status === 401 && authMode === 'LOCAL' && !path.startsWith('/auth/') && retry) {
     refreshPromise ??= api<{ access_token: string }>('/auth/refresh', {}, 'POST', false).then(result => { accessToken = result.access_token; }).finally(() => { refreshPromise = null; });
@@ -48,7 +49,7 @@ async function api<T>(path: string, body?: unknown, method = body === undefined 
     };
     throw new Error((messages[error.code as string] || 'Не удалось выполнить операцию') + ' · ' + String(error.correlation_id || ''));
   }
-  return response.status === 204 || response.status === 202 ? undefined as T : await response.json() as T;
+  return response.status === 204 || response.status === 202 ? undefined as T : (response.headers.get("Content-Type")?.startsWith("application/octet-stream") ? await response.blob() : await response.json()) as T;
 }
 function Failure({ error }: { error: unknown }) { return error ? <Alert type="error" showIcon message={error instanceof Error ? error.message : 'Ошибка загрузки'} /> : null; }
 const fieldRules = [{ required: true, message: 'Обязательное поле' }];
@@ -197,11 +198,13 @@ function Workspace({ config }: { config: AuthConfig }) {
     <Typography.Title level={4} style={{ margin: 0 }}>IDP Platform</Typography.Title><Space><span>{user.full_name}</span><Button onClick={() => void logout()}>Выйти</Button></Space>
   </Layout.Header><Layout.Content style={{ maxWidth: 1100, width: '100%', margin: '24px auto', padding: 16 }}>
     <Space wrap style={{ marginBottom: 20 }}><Button onClick={() => setPage('profile')}>Мой профиль</Button>
+      <Button onClick={() => setPage("development")}>ИПР</Button>
       <Button onClick={() => { setTalentEmployee({ id: user.employee_id, name: user.full_name }); setPage('talent'); }}>Моё развитие</Button>
       {user.roles.includes('hr_admin') && <Button onClick={() => setPage('talentCatalog')}>Справочники развития</Button>}
       {(user.roles.includes('hr_admin') || user.roles.includes('manager')) && <Button onClick={() => setPage('employees')}>{user.roles.includes('hr_admin') ? 'Сотрудники' : 'Команда'}</Button>}
       {user.roles.includes('hr_admin') && <><Button onClick={() => setPage('departments')}>Оргструктура</Button><Button onClick={() => setPage('positions')}>Кадровые должности</Button></>}
       {integrations && <Button onClick={() => setPage('integrations')}>Интеграции</Button>}</Space>
+    {page === 'development' && <Development request={api} user={user} />}
     {page === 'profile' && <Profile user={user} corporate={config.mode === 'OIDC'} onLogout={() => void logout()} />}
     {page === 'employees' && <Directory user={user} corporate={config.mode === 'OIDC'} openTalent={employee => {
       setTalentEmployee({ id: employee.id, name: employee.full_name }); setPage('talent');

@@ -1,0 +1,96 @@
+openapi: 3.0.3
+info:
+  title: Development internal REST integrations
+  version: 1.0.0
+  description: 'Dedicated service credentials plus gateway-signed actor assertion. Forward the same server-owned X-Request-ID on every hop. Employee revalidates current session, roles and record scope; a client header cannot grant access.'
+security:
+  - serviceToken: []
+    actorAssertion: []
+paths:
+  /internal/v1/development/scope:
+    servers: [{url: 'http://employee:8080'}]
+    post:
+      summary: Current actor and optional target scope for Development
+      description: 'Uses DEVELOPMENT_EMPLOYEE_TOKEN. Actor audience development-plan; audience talent is permitted only for the delegated program catalog. Managers may manage current active direct reports; self is read/submit only; HR is read within its organizational scope.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                employee_id: {type: string, format: uuid}
+      responses:
+        '200':
+          description: 'Current scope'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [actor_id]
+                properties:
+                  actor_id: {type: string, format: uuid}
+                  revision: {type: integer, format: int64, minimum: 1}
+                  is_manager: {type: boolean}
+                  catalog_admin: {type: boolean}
+                  can_self: {type: boolean}
+                  can_assess: {type: boolean}
+        '400': {description: Invalid employee ID}
+        '401': {description: Invalid service or actor/session}
+        '403': {description: Target outside current scope}
+        '503': {description: Scope cannot be resolved}
+  /internal/v1/development/targets:
+    servers: [{url: 'http://employee:8080'}]
+    get:
+      summary: Readable employee IDs for a scoped paginated plan query
+      description: 'DEVELOPMENT_EMPLOYEE_TOKEN, actor audience development-plan. Self, current direct reports and HR scope are resolved from Employee; no cached management relation grants access.'
+      responses:
+        '200':
+          description: 'Current readable employee IDs'
+          content:
+            application/json:
+              schema: {type: array, items: {type: string, format: uuid}}
+        '401': {description: Invalid service or actor/session}
+        '503': {description: Scope unavailable}
+  /internal/v1/program-catalog:
+    servers: [{url: 'http://development-plan:8080'}]
+    get:
+      summary: Read Development-owned program catalog from Talent
+      description: 'TALENT_DEVELOPMENT_TOKEN with actor audience talent; live Employee scope is revalidated. Same visibility as the public library: own archive and currently published programs. No private archive access for HR. Version and content are returned for selection, not automatic recommendation. Search combines filters.'
+      parameters:
+        - {in: query, name: q, schema: {type: string, maxLength: 200}}
+        - {in: query, name: profile_id, schema: {type: string, format: uuid}}
+        - {in: query, name: competency_id, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: 'Visible program versions and content'
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: './development-plan.json#/components/schemas/Program'}
+        '400': {description: Invalid query}
+        '401': {description: Invalid service or actor/session}
+        '403': {description: Actor cannot read the catalog}
+        '503': {description: Employee unavailable}
+  /internal/v1/development/people/{employee}/basis:
+    servers: [{url: 'http://talent:8080'}]
+    get:
+      summary: Capture immutable plan basis from Talent-owned data
+      description: "DEVELOPMENT_TALENT_TOKEN with actor audience development-plan. Requires current manager scope via Employee. Repeatable-read snapshot contains requirement versions and their Skill Gap, active career-goal period and personnel revision. No assessments or competency levels are changed. Projection behind Employee returns 409; unavailable dependency returns 503. Consumer stores this response as the plan's immutable basis."
+      parameters:
+        - {in: path, name: employee, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: 'Immutable basis'
+          content:
+            application/json:
+              schema: {$ref: './development-plan.json#/components/schemas/Basis'}
+        '401': {description: Invalid service or actor/session}
+        '403': {description: Actor is not the current manager}
+        '409': {description: Employee projection is behind}
+        '503': {description: Dependency unavailable}
+components:
+  securitySchemes:
+    serviceToken: {type: apiKey, in: header, name: X-Service-Token}
+    actorAssertion: {type: apiKey, in: header, name: X-Actor-Assertion}

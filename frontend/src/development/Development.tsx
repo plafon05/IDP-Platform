@@ -1,0 +1,220 @@
+import { useState } from 'react';
+import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
+import { Alert, Button, Card, Checkbox, Form, Input, InputNumber, Modal, Select, Space, Table, Tabs, Typography, Upload } from 'antd';
+import type { Request, Catalog } from '../talent/api';
+
+type Task = { id?: string; title: string; instructions: string; deadline: string; weight: number; criterion: string; requires_review: boolean; links: string[]; attachments: string[]; status?: string; result_id?: string };
+type Stage = { id?: string; title: string; deadline: string; tasks: Task[] };
+type Content = { time_zone?: string; title: string; goals: string; career_goals: string; theme: string; profile_ids: string[]; competency_ids: string[]; start_date: string; end_date: string; stages: Stage[] };
+type Program = { id: string; author_id: string; version: number; published: boolean; archived: boolean; content: Content };
+type Plan = { id: string; employee_id: string; revision: number; status: string; shared: boolean; content: Content; progress: number | null; basis: unknown; source_program_id: string | null; source_version: number | null };
+type File = { id: string; filename: string; size: number };
+type Detail = { plan: Plan; can_manage: boolean; can_submit: boolean; attachments: File[]; comments: { id: string; kind: string; body: string; occurred_at: string }[]; results: { id: string; task_id: string; body: string; attachments: string[] }[] };
+type User = { employee_id: string; roles: string[]; hr_department_id: string | null };
+const empty: Content = { title: '', goals: '', career_goals: '', theme: '', profile_ids: [], competency_ids: [], start_date: '', end_date: '', stages: [] };
+const rules = [{ required: true, message: 'Обязательное поле' }];
+const status: Record<string, string> = { draft: 'Черновик', active: 'Выполняется', completed: 'Завершён', cancelled: 'Отменён', not_started: 'Не начато', in_progress: 'Выполняется', on_review: 'На проверке' };
+function ErrorMessage({ error }: { error: unknown }) { return error ? <Alert type="error" showIcon message={error instanceof Error ? error.message : 'Ошибка операции'} /> : null; }
+
+function ContentFields({ catalog, files, instance }: { catalog?: Catalog; files: File[]; instance: boolean }) {
+  return <>
+    <Form.Item name={['content', 'title']} label="Название — Обязательное поле" rules={rules}><Input maxLength={300} /></Form.Item>
+    <Form.Item name={['content', 'goals']} label="Профессиональные цели"><Input.TextArea /></Form.Item>
+    <Form.Item name={['content', 'career_goals']} label="Карьерные цели"><Input.TextArea /></Form.Item>
+    <Form.Item name={['content', 'theme']} label="Тема"><Input /></Form.Item>
+    <Form.Item name={['content', 'profile_ids']} label="Профили должностей"><Select mode="multiple" options={catalog?.profiles.map(p => ({ value: p.id, label: p.name }))} /></Form.Item>
+    <Form.Item name={['content', 'competency_ids']} label="Компетенции"><Select mode="multiple" options={catalog?.competencies.map(c => ({ value: c.id, label: c.name }))} /></Form.Item>
+    {instance && <Space align="start">
+      <Form.Item name={['content', 'start_date']} label="Начало — Обязательное поле" rules={rules}><Input type="date" /></Form.Item>
+      <Form.Item name={['content', 'end_date']} label="Окончание — Обязательное поле" rules={rules}><Input type="date" /></Form.Item>
+    </Space>}
+    <Form.List name={['content', 'stages']}>{(stages, stageActions) => <>
+      {stages.map(stage => <Card key={stage.key} size="small" title="Этап" extra={<Button danger onClick={() => stageActions.remove(stage.name)}>Убрать этап</Button>}>
+        <Form.Item name={[stage.name, 'id']} hidden><Input /></Form.Item>
+        <Form.Item name={[stage.name, 'title']} label="Название этапа — Обязательное поле" rules={rules}><Input /></Form.Item>
+        <Form.Item name={[stage.name, 'deadline']} label="Срок этапа"><Input type="date" /></Form.Item>
+        <Form.List name={[stage.name, 'tasks']}>{(tasks, taskActions) => <>
+          {tasks.map(task => <Card key={task.key} size="small" title="Задание" extra={<Button danger onClick={() => taskActions.remove(task.name)}>Убрать задание</Button>}>
+            <Form.Item name={[task.name, 'id']} hidden><Input /></Form.Item>
+            <Form.Item name={[task.name, 'title']} label="Задание — Обязательное поле" rules={rules}><Input /></Form.Item>
+            <Form.Item name={[task.name, 'instructions']} label="Инструкции"><Input.TextArea /></Form.Item>
+            <Form.Item name={[task.name, 'deadline']} label="Срок задания (обязателен для назначения)"><Input type="date" /></Form.Item>
+            <Form.Item name={[task.name, 'weight']} label="Вес — Обязательное поле" rules={[...rules,{type:"number",min:1,message:"Вес должен быть положительным целым числом"}]}><InputNumber min={1} max={1000000} precision={0} /></Form.Item>
+            <Form.Item name={[task.name, 'criterion']} label="Критерий выполнения" rules={rules}><Select options={[{ value: 'employee_mark', label: 'Отметка сотрудника с результатом' }]} /></Form.Item>
+            <Form.Item name={[task.name, 'requires_review']} valuePropName="checked"><Checkbox>Требуется подтверждение руководителя</Checkbox></Form.Item>
+            <Form.Item name={[task.name, 'links']} label="Внешние ссылки"><Select mode="tags" tokenSeparators={[' ']} /></Form.Item>
+            <Form.Item name={[task.name, 'attachments']} label="Материалы"><Select mode="multiple" options={files.map(f => ({ value: f.id, label: f.filename }))} /></Form.Item>
+          </Card>)}
+          <Button onClick={() => taskActions.add({ title: '', instructions: '', deadline: '', weight: 1, criterion: 'employee_mark', requires_review: false, links: [], attachments: [] })}>Добавить задание</Button>
+        </>}</Form.List>
+      </Card>)}
+      <Button onClick={() => stageActions.add({ title: '', deadline: '', tasks: [] })}>Добавить этап</Button>
+    </>}</Form.List>
+  </>;
+}
+
+type Revision = { revision?: number; version?: number; actor_id?: string; author_id?: string; occurred_at: string; action?: string; reason: string; content?: Content; snapshot?: Plan };
+function HistoryView({ value, catalog }: { value: unknown; catalog?: Catalog }) {
+  if (Array.isArray(value)) return <Table<Revision> rowKey={row => String(row.revision || row.version)} dataSource={value as Revision[]} columns={[
+    { title: 'Версия', render: (_, row) => row.revision || row.version },
+    { title: 'Автор', render: (_, row) => row.actor_id || row.author_id },
+    { title: 'Время (Europe/Moscow)', render: (_, row) => new Date(row.occurred_at).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }) },
+    { title: 'Изменение', render: (_,row) => ({create:'Создание',edit:'Правка содержания',share:'Доступ к черновику',assign:'Назначение',complete:'Завершение',cancel:'Отмена',submit:'Результат',review:'Проверка результата',comment:'Комментарий',proposal:'Предложение'} as Record<string,string>)[row.action || ''] || 'Версия программы' }, { title: 'Причина', dataIndex: 'reason' },
+  ]} expandable={{ expandedRowRender: row => {
+    const content = row.snapshot?.content || row.content;
+    return <><p>{content?.title}</p><p>{content?.goals}</p>{content?.stages.map(stage => <div key={stage.id}><strong>{stage.title}</strong>{stage.tasks.map(task => <p key={task.id}>{task.title} · вес {task.weight} · {status[task.status || 'not_started']} · {task.instructions}</p>)}</div>)}</>;
+  } }} />;
+  const basis = value as { captured_at?: string; career_goal?: { started_at: string }; current?: { name: string; version: number; gap: { competency_id: string; level: number; final: number | null; status: string; delta: number | null }[] }; target?: { name: string; version: number; gap: { competency_id: string; level: number; final: number | null; status: string; delta: number | null }[] } };
+  return <><p>Снимок от {basis.captured_at && new Date(basis.captured_at).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })} (Europe/Moscow)</p>
+    {basis.career_goal && <p>Карьерная цель действует с {new Date(basis.career_goal.started_at).toLocaleDateString('ru-RU')}</p>}
+    {[basis.current, basis.target].map((profile, index) => profile && <Card key={index} title={profile.name + ' · версия ' + profile.version}>
+      {profile.gap.map(gap => <p key={gap.competency_id}>{catalog?.competencies.find(c => c.id === gap.competency_id)?.name || gap.competency_id} · требуется {gap.level} · окончательный уровень {gap.final ?? 'Не оценена'} · {gap.status === 'not_assessed' ? 'Сначала нужна оценка' : gap.status === 'deficit' ? 'Дефицит ' + gap.delta : 'Требование выполнено'}</p>)}
+    </Card>)}
+  </>;
+}
+
+export function Development({ request, user }: { request: Request; user: User }) {
+  const cache = useQueryClient();
+  const [selected, setSelected] = useState<string>();
+  const [editor, setEditor] = useState<{ kind: 'program' | 'plan'; value?: Program | Plan }>();
+  const [history, setHistory] = useState<unknown>();
+  const [form] = Form.useForm();
+  const [commandForm] = Form.useForm();
+  const [task, setTask] = useState<Task>();
+  const [fileError, setFileError] = useState<unknown>();
+  const [programFiles, setProgramFiles] = useState<File[]>([]);
+  const [source, setSource] = useState<string>();
+  const manager = user.roles.includes('manager');
+  const library = manager || user.roles.includes('hr_admin') && user.hr_department_id === null;
+  const [search,setSearch]=useState('');const [profileFilter,setProfileFilter]=useState<string>();const [competencyFilter,setCompetencyFilter]=useState<string>();
+  const programs = useQuery({ queryKey: ['development', 'programs',search,profileFilter,competencyFilter], enabled: library, queryFn: () => request<Program[]>('/development/programs?q='+encodeURIComponent(search)+'&profile_id='+(profileFilter||'')+'&competency_id='+(competencyFilter||'')) });
+  const [page,setPage]=useState(1); const [size,setSize]=useState(50);
+  const plans = useQuery({ queryKey: ['development', 'plans',page,size], queryFn: () => request<{items:Plan[];total:number}>('/development/plans?limit='+size+'&offset='+((page-1)*size)) });
+  const detail = useQuery({ queryKey: ['development', 'plan', selected], enabled: !!selected, queryFn: () => request<Detail>('/development/plans/' + selected) });
+  const people = useQuery({ queryKey: ['development', 'people'], enabled: manager, queryFn: () => request<{ items: { id: string; full_name: string }[] }>('/employees?limit=100') });
+  const catalog = useQuery({ queryKey: ['talent', 'catalog'], queryFn: () => request<Catalog>('/talent/catalog') });
+  const refresh = () => cache.invalidateQueries({ queryKey: ['development'] });
+  const mutation = useMutation({ mutationFn: async ({ path, body }: { path: string; body: object }) => request<Plan | Program>(path, { command_id: crypto.randomUUID(), ...body }),
+    onSuccess: async () => { setEditor(undefined); setTask(undefined); commandForm.resetFields(); await refresh(); } });
+  function open(kind: 'program' | 'plan', value?: Program | Plan) {
+    setEditor({ kind, value }); setSource(undefined); setProgramFiles([]); mutation.reset(); form.resetFields();
+    form.setFieldsValue({ content: value?.content || structuredClone(empty), reason: '' });
+    if (kind === 'program' && value) request<File[]>('/development/programs/' + value.id + '/attachments').then(setProgramFiles).catch(setFileError);
+  }
+  function act(action: string, extra: object = {}) {
+    if (!detail.data) return;
+    mutation.mutate({ path: '/development/plans/' + selected + '/commands', body: { action, expected_revision: detail.data.plan.revision, ...extra } });
+  }
+  async function download(id: string, filename: string) {
+    try {
+      const blob = await request<Blob>('/development/plans/' + selected + '/attachments/' + id);
+      const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = filename; anchor.click(); URL.revokeObjectURL(url);
+    } catch (error) { setFileError(error); }
+  }
+  const p = detail.data?.plan;
+  const closed = p?.status === 'completed' || p?.status === 'cancelled';
+  return <Space direction="vertical" style={{ width: '100%' }}>
+    <ErrorMessage error={plans.error || programs.error || detail.error || mutation.error || fileError} />
+    <Tabs items={[
+      { key: 'plans', label: 'ИПР', children: <>
+        {manager && <Button type="primary" onClick={() => open('plan')}>Создать ИПР</Button>}
+        <Table<Plan> rowKey="id" loading={plans.isPending} dataSource={plans.data?.items} pagination={{current:page,pageSize:size,total:plans.data?.total,pageSizeOptions:[20,50,100],showSizeChanger:true,onChange:(p,s)=>{setPage(p);setSize(s);}}} locale={{ emptyText: 'ИПР нет' }} columns={[
+          { title: 'Название', render: (_, row) => <Button type="link" onClick={() => setSelected(row.id)}>{row.content.title}</Button> },
+          { title: 'Статус', render: (_, row) => status[row.status] }, { title: 'Прогресс', render: (_, row) => row.progress === null ? 'Не рассчитано' : row.progress.toFixed(2) + '%' },
+        ]} />
+      </> },
+      ...(library ? [{ key: 'programs', label: 'Программы развития', children: <>
+        {manager && <Button type="primary" onClick={() => open('program')}>Создать ПР</Button>}
+        <Space wrap><Input.Search aria-label="Поиск программ" placeholder="Название или тема" allowClear onSearch={setSearch} />
+        <Select aria-label="Фильтр профиля" placeholder="Профиль должности" allowClear style={{minWidth:180}} onChange={setProfileFilter} options={catalog.data?.profiles.map(p=>({value:p.id,label:p.name}))} />
+        <Select aria-label="Фильтр компетенции" placeholder="Компетенция" allowClear style={{minWidth:180}} onChange={setCompetencyFilter} options={catalog.data?.competencies.map(c=>({value:c.id,label:c.name}))} /></Space>
+        <Table<Program> rowKey="id" dataSource={programs.data} loading={programs.isPending} locale={{ emptyText: 'Программ нет' }} columns={[
+          { title: 'Название', render: (_, row) => row.content.title }, { title: 'Версия', dataIndex: 'version' },
+          { title: 'Доступ', render: (_, row) => row.archived ? 'Архивирована' : row.published ? 'Общая библиотека' : 'Личный архив' },
+          { title: 'Действия', render: (_, row) => <Space wrap>
+            {row.author_id === user.employee_id && !row.archived && <Button onClick={() => open('program', row)}>Редактировать ПР</Button>}
+            <Button onClick={() => void request('/development/programs/' + row.id + '/versions').then(setHistory).catch(setFileError)}>Версии ПР</Button>
+            {!row.archived && (row.author_id === user.employee_id || user.roles.includes('hr_admin') && row.published) && <>
+              <Button onClick={() => mutation.mutate({ path: '/development/programs/' + row.id + '/commands', body: { action: row.published ? 'unpublish' : 'publish', expected_revision: row.version } })}>{row.published ? 'Снять с публикации' : 'Опубликовать'}</Button>
+              <Button danger onClick={() => Modal.confirm({ title: 'Архивировать «' + row.content.title + '»?', okText: 'Архивировать', cancelText: 'Отмена', onOk: () => mutation.mutateAsync({ path: '/development/programs/' + row.id + '/commands', body: { action: 'archive', expected_revision: row.version } }) })}>Архивировать</Button>
+            </>}
+          </Space> },
+        ]} />
+      </> }] : []),
+    ]} />
+    {p && detail.data && <Card title={p.content.title}>
+      <Typography.Paragraph>{status[p.status]} · Версия {p.revision} · Прогресс {p.progress === null ? 'Не рассчитано' : p.progress.toFixed(2) + '%'}</Typography.Paragraph>
+      <Typography.Paragraph>{p.content.goals}</Typography.Paragraph>
+      <Typography.Paragraph>{p.content.start_date} — {p.content.end_date} · {p.content.time_zone || 'UTC'}</Typography.Paragraph>
+      <Space wrap>
+        <Button onClick={() => void request('/development/plans/' + p.id + '/history').then(setHistory).catch(setFileError)}>История ИПР</Button>
+        {p.basis != null && <Button onClick={() => setHistory(p.basis)}>Основание из Talent</Button>}
+        {detail.data.can_manage && !closed && <>
+          <Button onClick={() => open('plan', p)}>Изменить ИПР</Button>
+          {p.status === 'draft' && <><Button onClick={() => act('share', { shared: !p.shared })}>{p.shared ? 'Скрыть черновик' : 'Предоставить черновик'}</Button><Button type="primary" onClick={() => act('assign')}>Назначить</Button></>}
+          {p.status === 'active' && <Button onClick={() => act('complete')}>Завершить ИПР</Button>}
+          <Button danger onClick={() => { commandForm.resetFields(); setTask({ title: 'Отмена ИПР', id: '', criterion: 'cancel' } as Task); }}>Отменить ИПР</Button>
+        </>}
+      </Space>
+      {p.content.stages.map(stage => <Card key={stage.id} size="small" title={stage.title + (stage.deadline ? ' · ' + stage.deadline : '')}>
+        {stage.tasks.map(t => <Card key={t.id} size="small" title={t.title}>
+          <p>{t.instructions}</p><p>Вес {t.weight} · {status[t.status || 'not_started']} · {t.deadline || 'Без срока'}</p>
+          {t.links?.map(link => <p key={link}><a href={link} target="_blank" rel="noreferrer">{link}</a></p>)}
+          {t.attachments?.map(id => { const file = detail.data!.attachments.find(f => f.id === id); return <Button key={id} onClick={() => void download(id, file?.filename || 'Материал')}>{file?.filename || 'Материал'}</Button>; })}
+          {!closed && p.status === 'active' && detail.data!.can_submit && t.status !== 'completed' && t.status !== 'on_review' && <Button onClick={() => { setTask(t); commandForm.resetFields(); }}>Отправить результат</Button>}
+          {!closed && detail.data!.can_manage && t.status === 'on_review' && <Button onClick={() => { setTask(t); commandForm.resetFields(); }}>Проверить результат</Button>}
+          {detail.data!.results.filter(result => result.task_id === t.id).map(result => <p key={result.id}>{result.body}{result.attachments.map(id => <Button key={id} onClick={() => void download(id, detail.data!.attachments.find(f => f.id === id)?.filename || 'Результат')}>Скачать результат</Button>)}</p>)}
+        </Card>)}
+      </Card>)}
+      {!closed && (detail.data.can_manage || detail.data.can_submit && p.status === 'active') && <Upload showUploadList={false} beforeUpload={file => {
+        const data = new FormData(); data.append('file', file);
+        void request('/development/plans/' + p.id + '/attachments', data).then(refresh).catch(setFileError); return false;
+      }}><Button>Загрузить вложение</Button></Upload>}
+      <Typography.Title level={5}>Комментарии и предложения</Typography.Title>
+      {detail.data.comments.map(c => <p key={c.id}>{c.kind === 'proposal' ? 'Предложение' : c.kind === 'review' ? 'Решение руководителя' : 'Комментарий'} · {new Date(c.occurred_at).toLocaleString('ru-RU')} · {c.body}</p>)}
+      {!closed && (detail.data.can_manage || detail.data.can_submit) && <Form name="plan-comment" onFinish={values => act(values.kind, { body: values.body })} initialValues={{ kind: 'comment' }}>
+        <Form.Item name="kind"><Select options={[{ value: 'comment', label: 'Комментарий' }, { value: 'proposal', label: 'Предложение изменения' }]} /></Form.Item>
+        <Form.Item name="body" rules={rules}><Input.TextArea aria-label="Текст комментария" /></Form.Item>
+        <Button htmlType="submit" loading={mutation.isPending}>Отправить комментарий</Button>
+      </Form>}
+    </Card>}
+    <Modal open={!!editor} title={editor?.kind === 'program' ? 'Программа развития' : 'Индивидуальный план развития'} width={850} footer={null} onCancel={() => setEditor(undefined)} destroyOnHidden>
+      <Form name="development-editor" form={form} layout="vertical" onFinish={values => {
+        const value = editor!.value;
+        const path = '/development/' + (editor!.kind === 'program' ? 'programs' : 'plans') + (value ? '/' + value.id + '/commands' : '');
+        mutation.mutate({ path, body: { ...values, action: value ? 'edit' : '', expected_revision: value ? ('revision' in value ? value.revision : value.version) : 0 } });
+      }}>
+        {editor?.kind === 'plan' && !editor.value && <>
+          <Form.Item name="employee_id" label="Сотрудник — Обязательное поле" rules={rules}><Select showSearch optionFilterProp="label" options={people.data?.items.filter(person => person.id !== user.employee_id).map(person => ({ value: person.id, label: person.full_name }))} /></Form.Item>
+          <Form.Item name="program_id" label="Источник программы"><Select allowClear onChange={id => { setSource(id); const program = programs.data?.find(v => v.id === id); form.setFieldsValue({ program_version: program?.version, content: program ? { ...program.content, start_date: '', end_date: '' } : structuredClone(empty) }); }} options={programs.data?.filter(p => !p.archived).map(p => ({ value: p.id, label: p.content.title + ' · v' + p.version }))} /></Form.Item>
+          <Form.Item name="program_version" hidden><InputNumber /></Form.Item>
+          <Form.Item name="use_talent_basis" valuePropName="checked"><Checkbox>Сохранить версии требований, карьерную цель и снимок Skill Gap из Talent</Checkbox></Form.Item>
+        </>}
+        {source ? <><p>Содержание выбранной версии копируется. Персональные изменения доступны после создания ИПР.</p>
+          <Form.Item name={['content', 'start_date']} label="Начало — Обязательное поле" rules={rules}><Input type="date" /></Form.Item>
+          <Form.Item name={['content', 'end_date']} label="Окончание — Обязательное поле" rules={rules}><Input type="date" /></Form.Item>
+        </> : <ContentFields catalog={catalog.data} files={editor?.kind === 'program' ? programFiles : detail.data?.attachments || []} instance={editor?.kind === 'plan'} />}
+        <Form.Item name="reason" label="Причина изменения" rules={editor?.kind === 'plan' && editor.value && 'status' in editor.value && editor.value.status === 'active' ? rules : []}><Input.TextArea /></Form.Item>
+        {editor?.kind === 'program' && editor.value && <Upload showUploadList={false} beforeUpload={file => {
+          const data = new FormData(); data.append('file', file);
+          void request<File>('/development/programs/' + editor.value!.id + '/attachments', data).then(file => setProgramFiles(previous => [...previous, file])).catch(setFileError); return false;
+        }}><Button>Загрузить материал ПР</Button></Upload>}
+        <ErrorMessage error={mutation.error || fileError} /><Button type="primary" htmlType="submit" loading={mutation.isPending}>Сохранить</Button>
+      </Form>
+    </Modal>
+    <Modal open={!!task} title={task?.criterion === 'cancel' ? 'Отмена ИПР' : 'Результат задания'} footer={null} onCancel={() => setTask(undefined)}>
+      <Form name="task-result" form={commandForm} layout="vertical" initialValues={{ approve: true }} onFinish={values => {
+        if (task?.criterion === 'cancel') act('cancel', { reason: values.body });
+        else act(detail.data?.can_manage && task?.status === 'on_review' ? 'review' : 'submit', { ...values, task_id: task?.id, result_id: task?.result_id });
+      }}>
+        <Form.Item name="body" label={task?.criterion === 'cancel' ? 'Причина — Обязательное поле' : 'Результат или комментарий к решению'} rules={task?.criterion==='cancel'?rules:[]}><Input.TextArea /></Form.Item>
+        {detail.data?.can_submit && <Form.Item name="attachments" label="Подтверждающие файлы"><Select mode="multiple" options={detail.data.attachments.map(f => ({ value: f.id, label: f.filename }))} /></Form.Item>}
+        {task?.status === 'on_review' && detail.data?.can_manage && <Form.Item name="approve" valuePropName="checked"><Checkbox>Подтвердить выполнение (снимите для возврата)</Checkbox></Form.Item>}
+        <ErrorMessage error={mutation.error} /><Button htmlType="submit" type="primary" loading={mutation.isPending}>Сохранить результат</Button>
+      </Form>
+    </Modal>
+    <Modal open={history !== undefined} title="История и сохранённые основания" width={850} footer={null} onCancel={() => setHistory(undefined)}>
+      <HistoryView value={history} catalog={catalog.data} />
+    </Modal>
+  </Space>;
+}

@@ -30,7 +30,13 @@ func main() {
 		os.Exit(1)
 	}
 	defer pool.Close()
+	application, err := newApp(pool)
+	if err != nil {
+		logger.Error("invalid Development configuration")
+		os.Exit(1)
+	}
 	mux := http.NewServeMux()
+	application.register(mux)
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{"status": "ok", "service": name})
@@ -39,7 +45,7 @@ func main() {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		state, err := postgres.New(pool).MigrationState(ctx)
-		if err != nil || state.Dirty || state.Version != 1 {
+		if err != nil || state.Dirty || state.Version != 3 {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			json.NewEncoder(w).Encode(map[string]string{"code": "NOT_READY", "message": "Database migration unavailable", "correlation_id": r.Header.Get("X-Request-ID")})
@@ -56,6 +62,14 @@ func main() {
 	server := &http.Server{Addr: ":8080", Handler: correlation(mux), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+	bus, err := newEventBus()
+	if err != nil {
+		logger.Error("invalid broker configuration")
+		os.Exit(1)
+	}
+	defer bus.transport.CloseIdleConnections()
+	workerDone := make(chan struct{})
+	go func() { defer close(workerDone); application.relay(ctx, bus) }()
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -69,6 +83,7 @@ func main() {
 		logger.Error("server failed", "error", err)
 		os.Exit(1)
 	}
+	<-workerDone
 }
 
 // correlation creates a server-owned request identifier for every response.
@@ -82,7 +97,7 @@ func correlation(next http.Handler) http.Handler {
 		value[6] = (value[6] & 0x0f) | 0x40
 		value[8] = (value[8] & 0x3f) | 0x80
 		id := fmt.Sprintf("%x-%x-%x-%x-%x", value[0:4], value[4:6], value[6:8], value[8:10], value[10:16])
-		if secret := os.Getenv("INTERNAL_SERVICE_TOKEN"); secret != "" && subtle.ConstantTimeCompare([]byte(secret), []byte(r.Header.Get("X-Service-Token"))) == 1 {
+		if secret := os.Getenv("INTERNAL_SERVICE_TOKEN"); serviceToken(r, "DEVELOPMENT_GATEWAY_TOKEN") || serviceToken(r, "TALENT_DEVELOPMENT_TOKEN") || strings.HasPrefix(r.URL.Path, "/health/") && secret != "" && subtle.ConstantTimeCompare([]byte(secret), []byte(r.Header.Get("X-Service-Token"))) == 1 {
 			if incoming := r.Header.Get("X-Request-ID"); len(incoming) == 36 {
 				if _, err := hex.DecodeString(strings.ReplaceAll(incoming, "-", "")); err == nil {
 					id = incoming

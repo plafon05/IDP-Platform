@@ -6,17 +6,17 @@ import urllib.request
 import urllib.error
 
 compose = ["docker", "compose", "--env-file", os.environ.get("BOOTSTRAP_ENV_FILE", ".env.bootstrap"), "-f", "docker-compose.yml"]
-services = ["employee", "talent", "development-plan", "notification", "analytics"]
+versions = {"employee": 6, "talent": 3, "development-plan": 3, "notification": 2, "analytics": 1}
 
 def run(*args, input=None, check=True):
     return subprocess.run(compose + list(args), input=input, capture_output=True, check=check)
 
-for service in services:
+for service, version in versions.items():
     role = service.replace("-", "_")
     # An authenticated SQL query verifies the app role, migration and both tables.
     result = run("exec", "-T", service+"-db", "sh", "-ec",
                  'PGPASSWORD="$APP_PASSWORD" psql -h "$HOSTNAME" -U '+role+' -d '+role+' -Atc "SELECT version,dirty FROM schema_migrations; SELECT count(*) FROM outbox; SELECT count(*) FROM processed_events;"')
-    expected_version = "5|f" if service == "employee" else "2|f" if service in {"notification", "talent"} else "1|f"
+    expected_version = f"{version}|f"
     assert result.stdout.decode().splitlines()[0] == expected_version
     denied = run("exec", "-T", service+"-db", "sh", "-ec",
                  'PGPASSWORD="$APP_PASSWORD" psql -h "$HOSTNAME" -U '+role+' -d '+role+' -c "CREATE ROLE forbidden;"', check=False)

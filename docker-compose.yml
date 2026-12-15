@@ -32,6 +32,7 @@ services:
       - ./.secrets/gateway.pub:/keys/gateway.pub:ro
     build: ./services/employee
     environment:
+      DEVELOPMENT_EMPLOYEE_TOKEN: ${DEVELOPMENT_EMPLOYEE_TOKEN:?Set DEVELOPMENT_EMPLOYEE_TOKEN}
       SERVICE_NAME: employee
       TALENT_EMPLOYEE_TOKEN: ${TALENT_EMPLOYEE_TOKEN:?Set TALENT_EMPLOYEE_TOKEN}
       EMPLOYEE_TALENT_TOKEN: ${EMPLOYEE_TALENT_TOKEN:?Set EMPLOYEE_TALENT_TOKEN}
@@ -91,6 +92,8 @@ services:
       - ./.secrets/gateway.pub:/keys/gateway.pub:ro
     build: ./services/talent
     environment:
+      DEVELOPMENT_TALENT_TOKEN: ${DEVELOPMENT_TALENT_TOKEN:?Set DEVELOPMENT_TALENT_TOKEN}
+      TALENT_DEVELOPMENT_TOKEN: ${TALENT_DEVELOPMENT_TOKEN:?Set TALENT_DEVELOPMENT_TOKEN}
       SERVICE_NAME: talent
       TALENT_GATEWAY_TOKEN: ${TALENT_GATEWAY_TOKEN:?Set TALENT_GATEWAY_TOKEN}
       TALENT_EMPLOYEE_TOKEN: ${TALENT_EMPLOYEE_TOKEN:?Set TALENT_EMPLOYEE_TOKEN}
@@ -129,9 +132,22 @@ services:
       development-plan-db:
         condition: service_healthy
   development-plan:
+    user: "${LOCAL_UID:-501}:${LOCAL_GID:-20}"
+    networks: [default, auth-events]
+    volumes:
+      - ./.secrets/gateway.pub:/keys/gateway.pub:ro
     build: ./services/development-plan
     environment:
+      DEVELOPMENT_GATEWAY_TOKEN: ${DEVELOPMENT_GATEWAY_TOKEN:?Set DEVELOPMENT_GATEWAY_TOKEN}
+      DEVELOPMENT_EMPLOYEE_TOKEN: ${DEVELOPMENT_EMPLOYEE_TOKEN:?Set DEVELOPMENT_EMPLOYEE_TOKEN}
+      DEVELOPMENT_TALENT_TOKEN: ${DEVELOPMENT_TALENT_TOKEN:?Set DEVELOPMENT_TALENT_TOKEN}
+      TALENT_DEVELOPMENT_TOKEN: ${TALENT_DEVELOPMENT_TOKEN:?Set TALENT_DEVELOPMENT_TOKEN}
+      DEVELOPMENT_MINIO_USER: ${DEVELOPMENT_MINIO_USER:?Set DEVELOPMENT_MINIO_USER}
+      DEVELOPMENT_MINIO_PASSWORD: ${DEVELOPMENT_MINIO_PASSWORD:?Set DEVELOPMENT_MINIO_PASSWORD}
+      ORGANIZATION_TIMEZONE: ${ORGANIZATION_TIMEZONE:-UTC}
       SERVICE_NAME: development-plan
+      KAFKA_BROKERS: kafka:9092
+      KAFKA_PASSWORD: ${KAFKA_DEVELOPMENT_PASSWORD:?Set KAFKA_DEVELOPMENT_PASSWORD}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN}
       DATABASE_URL: postgres://development_plan:${DEVELOPMENT_PLAN_DB_PASSWORD}@development-plan-db:5432/development_plan?sslmode=disable
     depends_on:
@@ -222,6 +238,7 @@ services:
       - ./.secrets/gateway.pem:/keys/gateway.pem:ro
     build: ./services/api-gateway
     environment:
+      DEVELOPMENT_GATEWAY_TOKEN: ${DEVELOPMENT_GATEWAY_TOKEN:?Set DEVELOPMENT_GATEWAY_TOKEN}
       SERVICE_NAME: api-gateway
       TALENT_GATEWAY_TOKEN: ${TALENT_GATEWAY_TOKEN:?Set TALENT_GATEWAY_TOKEN}
       AUTH_MODE: ${AUTH_MODE:-LOCAL}
@@ -250,7 +267,7 @@ services:
         org.apache.kafka.common.security.plain.PlainLoginModule required
         username="admin" password="${KAFKA_ADMIN_PASSWORD:?Set KAFKA_ADMIN_PASSWORD}"
         user_admin="${KAFKA_ADMIN_PASSWORD}" user_employee="${KAFKA_EMPLOYEE_PASSWORD}"
-        user_notification="${KAFKA_NOTIFICATION_PASSWORD}" user_talent="${KAFKA_TALENT_PASSWORD}";
+        user_notification="${KAFKA_NOTIFICATION_PASSWORD}" user_talent="${KAFKA_TALENT_PASSWORD}" user_development="${KAFKA_DEVELOPMENT_PASSWORD}";
       KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
       KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND: "false"
       KAFKA_SUPER_USERS: "User:admin;User:ANONYMOUS"
@@ -275,6 +292,8 @@ services:
   storage-init:
     image: minio/mc:RELEASE.2025-08-13T08-35-41Z
     environment:
+      DEVELOPMENT_MINIO_USER: ${DEVELOPMENT_MINIO_USER:?Set DEVELOPMENT_MINIO_USER}
+      DEVELOPMENT_MINIO_PASSWORD: ${DEVELOPMENT_MINIO_PASSWORD:?Set DEVELOPMENT_MINIO_PASSWORD}
       MINIO_ROOT_USER: ${BOOTSTRAP_MINIO_USER}
       MINIO_ROOT_PASSWORD: ${BOOTSTRAP_MINIO_PASSWORD}
     entrypoint: ["/bin/sh", "-ec"]
@@ -285,6 +304,10 @@ services:
           mc mb --ignore-existing local/$$bucket
           mc anonymous set none local/$$bucket
         done
+        printf '%s' '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetBucketLocation"],"Resource":["arn:aws:s3:::attachments"]},{"Effect":"Allow","Action":["s3:GetObject","s3:PutObject","s3:DeleteObject"],"Resource":["arn:aws:s3:::attachments/*"]}]}' >/tmp/development-policy.json
+        mc admin user add local "$$DEVELOPMENT_MINIO_USER" "$$DEVELOPMENT_MINIO_PASSWORD"
+        mc admin policy create local development-attachments /tmp/development-policy.json
+        mc admin policy attach local development-attachments --user "$$DEVELOPMENT_MINIO_USER"
     depends_on:
       - minio
   kafka-init:

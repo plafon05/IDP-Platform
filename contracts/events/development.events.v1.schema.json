@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "development.events.v1",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.schema.json"
+    }
+  ],
+  "oneOf": [
+    {
+      "properties": {
+        "event_type": {
+          "const": "development.program_updated.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "program_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "version": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            },
+            "published": {
+              "type": "boolean"
+            },
+            "archived": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "program_id",
+            "version",
+            "published",
+            "archived"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "development.plan_updated.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "plan_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "revision": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            },
+            "status": {
+              "enum": [
+                "draft",
+                "active",
+                "completed",
+                "cancelled"
+              ]
+            },
+            "action": {
+              "type": "string"
+            },
+            "progress": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 100
+            },
+            "task_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "task_status": {
+              "enum": [
+                "in_progress",
+                "on_review",
+                "completed"
+              ]
+            },
+            "result_id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "plan_id",
+            "employee_id",
+            "revision",
+            "status",
+            "action",
+            "progress"
+          ],
+          "dependentRequired": {
+            "task_id": [
+              "task_status",
+              "result_id"
+            ],
+            "task_status": [
+              "task_id",
+              "result_id"
+            ],
+            "result_id": [
+              "task_id",
+              "task_status"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

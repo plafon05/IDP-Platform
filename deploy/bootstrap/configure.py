@@ -23,10 +23,12 @@ defaults = {
 }
 for service in ("EMPLOYEE","TALENT","DEVELOPMENT_PLAN","NOTIFICATION","ANALYTICS"):
     defaults[service+"_DB_PASSWORD"]=secrets.token_hex(24)
-for link in ("TALENT_GATEWAY", "TALENT_EMPLOYEE", "EMPLOYEE_TALENT"):
+for link in ("TALENT_GATEWAY", "TALENT_EMPLOYEE", "EMPLOYEE_TALENT","DEVELOPMENT_GATEWAY","DEVELOPMENT_EMPLOYEE","DEVELOPMENT_TALENT","TALENT_DEVELOPMENT"):
     defaults[link+"_TOKEN"] = secrets.token_hex(32)
-for principal in ("ADMIN", "EMPLOYEE", "NOTIFICATION", "TALENT"):
+for principal in ("ADMIN", "EMPLOYEE", "NOTIFICATION", "TALENT","DEVELOPMENT"):
     defaults["KAFKA_"+principal+"_PASSWORD"] = secrets.token_hex(24)
+defaults["DEVELOPMENT_MINIO_USER"]="idp-development"
+defaults["DEVELOPMENT_MINIO_PASSWORD"]=secrets.token_hex(24)
 for key, value in defaults.items():
     values.setdefault(key, value)
 config.write_text("".join(key+"="+value+"\n" for key,value in values.items()))

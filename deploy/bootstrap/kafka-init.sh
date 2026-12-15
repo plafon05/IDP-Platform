@@ -29,3 +29,5 @@ kafka acls --add --allow-principal User:employee --operation Write --topic emplo
 kafka acls --add --allow-principal User:notification --operation Read --topic employee.auth-mail --group notification-auth-mail-v1
 kafka acls --add --allow-principal User:talent --operation Read --topic employee.events.v1 --group talent-v1
 kafka acls --add --allow-principal User:talent --operation Write --topic talent.events.v1
+
+kafka acls --add --allow-principal User:development --operation Write --topic development.events.v1

@@ -141,12 +141,19 @@ func (a *app) employeeRequest(ctx context.Context, method, path string, payload 
 
 func (a *app) scope(r *http.Request) (access, error) {
 	var allowed access
-	if !serviceToken(r, "TALENT_GATEWAY_TOKEN") {
+	delegated := strings.HasPrefix(r.URL.Path, "/internal/v1/development/people/")
+	audience := "talent"
+	credential := "TALENT_GATEWAY_TOKEN"
+	if delegated {
+		audience = "development-plan"
+		credential = "DEVELOPMENT_TALENT_TOKEN"
+	}
+	if !serviceToken(r, credential) {
 		return allowed, errAuth
 	}
 	assertion := r.Header.Get("X-Actor-Assertion")
 	token, err := jwt.Parse(assertion, func(_ *jwt.Token) (any, error) { return a.gatewayKey, nil },
-		jwt.WithValidMethods([]string{"RS256"}), jwt.WithIssuer("idp-gateway"), jwt.WithAudience("talent"), jwt.WithExpirationRequired())
+		jwt.WithValidMethods([]string{"RS256"}), jwt.WithIssuer("idp-gateway"), jwt.WithAudience(audience), jwt.WithExpirationRequired())
 	if err != nil {
 		return allowed, errAuth
 	}
@@ -207,6 +214,8 @@ func (a *app) protected(admin bool, handler talentHandler) http.HandlerFunc {
 
 func (a *app) register(mux *http.ServeMux) {
 	const api = "/api/v1/talent/"
+	mux.HandleFunc("GET "+api+"program-catalog", a.protected(false, a.programCatalog))
+	mux.HandleFunc("GET /internal/v1/development/people/{employee}/basis", a.protected(false, a.developmentBasis))
 	mux.HandleFunc("GET "+api+"catalog", a.protected(false, a.catalog))
 	mux.HandleFunc("POST "+api+"groups", a.protected(true, a.saveGroup))
 	mux.HandleFunc("PUT "+api+"groups/{id}", a.protected(true, a.saveGroup))

@@ -42,10 +42,12 @@ jobs:
           python3 tests/bootstrap.py
           docker compose --env-file .env.bootstrap -f docker-compose.yml exec -T -e BOOTSTRAP_HR_EMAIL=hr@example.test -e BOOTSTRAP_HR_NAME="Тестовый HR" employee /server bootstrap
           python3 tests/activate_installation.py
-          npm install --prefix /tmp/idp-browser-tests playwright@1.58.2
+          npm install --prefix /tmp/idp-browser-tests playwright@1.58.2 @apidevtools/swagger-parser@13.1.0 ajv@8.20.0 ajv-formats@3.0.1
           /tmp/idp-browser-tests/node_modules/.bin/playwright install --with-deps chromium
           NODE_PATH=/tmp/idp-browser-tests/node_modules node tests/browser.cjs
           python3 tests/employee.py
+          NODE_PATH=/tmp/idp-browser-tests/node_modules node tests/stage5-contracts.cjs
+          NODE_PATH=/tmp/idp-browser-tests/node_modules node tests/stage5-browser.cjs
       - name: Stop foundation
         if: always()
         run: docker compose --env-file .env.bootstrap -f docker-compose.yml down
