@@ -1,6 +1,6 @@
 # IDP Platform
 
-Корпоративная платформа развития сотрудников. Реализованы локальная учётная запись, кадровые интеграции и профиль развития Talent с оценками и карьерными маршрутами. Требования находятся в docs/ARCHITECTURE.md и docs/FUNCTIONALITY.md, проверки и ограничения — в docs/implementation-status.md.
+Корпоративная платформа развития сотрудников. Реализованы локальная учётная запись, кадровые интеграции и профиль развития Talent с оценками и карьерными маршрутами, программы развития и индивидуальные планы. Требования находятся в docs/ARCHITECTURE.md и docs/FUNCTIONALITY.md, проверки и ограничения — в docs/implementation-status.md.
 
 ## Запуск
 
@@ -149,3 +149,27 @@ COMPOSE_PROJECT_NAME=idp-stage4-verify python3 tests/stage4-events.py
 STAGE41_ORIGIN=http://localhost:8081 STAGE41_MAILPIT=http://localhost:8026 \
   STAGE41_BROWSER=1 NODE_PATH=/tmp/idp-browser-tests/node_modules node tests/stage41.cjs
 ```
+
+
+## Программы развития и ИПР
+
+В разделе **ИПР** руководитель создаёт программу в личном архиве, публикует её в общей библиотеке и ищет по названию, теме, профилю должности и компетенциям. ИПР создаётся с нуля или из отдельной копии версии программы. При создании можно закрепить версии требований, период карьерной цели и снимок Skill Gap из Talent.
+
+Руководитель назначает ИПР действующему подчинённому напрямую или сначала предоставляет черновик. Сотрудник отправляет результаты с подтверждающими файлами, комментирует план и предлагает изменения. Задание с проверкой добавляет вес только после подтверждения руководителем. Приложение показывает «Не рассчитано» для плана без задач. Завершение и отмена остаются отдельными действиями руководителя. Изменения назначенного плана сохраняют автора, версию и причину.
+
+При обновлении существующего проекта повторно выполните команды из раздела **Запуск** с прежними томами. Генератор дополнит локальную конфигурацию сервисными токенами и учётными данными Kafka и MinIO. Development применяет миграции 2–3, использует собственную БД и закрытый bucket `attachments`. `ORGANIZATION_TIMEZONE` задаёт часовой пояс сроков, значение по умолчанию — `UTC`. Контракты описывают [публичный API](contracts/openapi/development-plan.json), [служебный REST](contracts/openapi/development-internal.yaml) и [события Development](contracts/events/development.events.v1.schema.json).
+
+### Проверки этапа 5
+
+Запустите отдельный Compose-проект `idp-stage5-verify` в LOCAL и выполните bootstrap тестового HR. Для первой активации через сценарий укажите его email в `STAGE5_BOOTSTRAP_EMAIL`. Для последующих прогонов сценарий использует сохранённые тестовые учётные данные. При переопределении портов Compose передайте соответствующие `PUBLIC_ORIGIN`, `STAGE5_ORIGIN` и `STAGE5_MAILPIT`. Скрипты миграций и Kafka принимают путь к дополнительному Compose-файлу через `STAGE5_COMPOSE_OVERRIDE`.
+
+```sh
+npm install --prefix /tmp/idp-browser-tests playwright@1.58.2 @apidevtools/swagger-parser@13.1.0 ajv@8.20.0 ajv-formats@3.0.1
+/tmp/idp-browser-tests/node_modules/.bin/playwright install chromium
+NODE_PATH=/tmp/idp-browser-tests/node_modules node tests/stage5-contracts.cjs
+NODE_PATH=/tmp/idp-browser-tests/node_modules node tests/stage5-browser.cjs
+COMPOSE_PROJECT_NAME=idp-stage5-verify python3 tests/stage5-migrations.py
+COMPOSE_PROJECT_NAME=idp-stage5-verify python3 tests/stage5-events.py
+```
+
+API-тест создаёт данные для Chromium, сохраняет тестовые учётные данные в `/tmp` с правами 0600 и проверяет ответы через OpenAPI. Kafka-тест пишет синтетические события только в отдельный проект. Для диагностики существующего основного `idp-bootstrap` доступен аудит `python3 tests/kafka-projection-audit.py`. Он читает Kafka и сверяет проекции с Employee и подтверждениями Talent.
