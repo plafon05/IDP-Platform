@@ -441,6 +441,278 @@
           "additionalProperties": false
         }
       }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "development.adaptation_assigned.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "adaptation_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "plan_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "hire_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "template_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "template_version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "status": {
+              "enum": [
+                "active",
+                "completed",
+                "cancelled"
+              ]
+            },
+            "progress": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "action": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "adaptation_id",
+            "plan_id",
+            "hire_id",
+            "employee_id",
+            "template_id",
+            "template_version",
+            "revision",
+            "status",
+            "progress",
+            "action"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "development.adaptation_updated.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "adaptation_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "plan_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "hire_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "template_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "template_version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "status": {
+              "enum": [
+                "active",
+                "completed",
+                "cancelled"
+              ]
+            },
+            "progress": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "action": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "adaptation_id",
+            "plan_id",
+            "hire_id",
+            "employee_id",
+            "template_id",
+            "template_version",
+            "revision",
+            "status",
+            "progress",
+            "action"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "development.adaptation_cancelled.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "adaptation_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "plan_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "hire_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "template_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "template_version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "status": {
+              "enum": [
+                "active",
+                "completed",
+                "cancelled"
+              ]
+            },
+            "progress": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "action": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "adaptation_id",
+            "plan_id",
+            "hire_id",
+            "employee_id",
+            "template_id",
+            "template_version",
+            "revision",
+            "status",
+            "progress",
+            "action"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "development.adaptation_completed.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "adaptation_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "plan_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "hire_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "template_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "template_version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "status": {
+              "enum": [
+                "active",
+                "completed",
+                "cancelled"
+              ]
+            },
+            "progress": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "action": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "adaptation_id",
+            "plan_id",
+            "hire_id",
+            "employee_id",
+            "template_id",
+            "template_version",
+            "revision",
+            "status",
+            "progress",
+            "action"
+          ]
+        }
+      }
     }
   ]
 }

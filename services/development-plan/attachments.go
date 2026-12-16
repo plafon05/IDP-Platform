@@ -42,8 +42,7 @@ func (a *app) validateMaterials(ctx context.Context, tx pgx.Tx, owner string, c 
 				return errInput
 			}
 			for _, link := range t.Links {
-				u, err := url.Parse(link)
-				if err != nil || u.Host == "" || u.User != nil || u.Scheme != "https" && u.Scheme != "http" {
+				if !validLink(link) {
 					return errInput
 				}
 			}
@@ -253,4 +252,9 @@ func (a *app) programAttachments(w http.ResponseWriter, r *http.Request, _ acces
 		return
 	}
 	respond(w, 200, data)
+}
+
+func validLink(link string) bool {
+	u, err := url.Parse(link)
+	return err == nil && u.Host != "" && u.User == nil && (u.Scheme == "https" || u.Scheme == "http")
 }

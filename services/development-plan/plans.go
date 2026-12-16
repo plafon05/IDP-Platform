@@ -17,17 +17,20 @@ import (
 )
 
 type plan struct {
-	ID            string          `json:"id"`
-	Employee      string          `json:"employee_id"`
-	Author        string          `json:"author_id"`
-	Revision      int64           `json:"revision"`
-	Status        string          `json:"status"`
-	Shared        bool            `json:"shared"`
-	Source        *string         `json:"source_program_id"`
-	SourceVersion *int64          `json:"source_version"`
-	Basis         json.RawMessage `json:"basis"`
-	Content       domain.Content  `json:"content"`
-	Progress      *float64        `json:"progress"`
+	Hire               *string         `json:"hire_id,omitempty"`
+	AdaptationTemplate *string         `json:"adaptation_template_id,omitempty"`
+	AdaptationVersion  *int64          `json:"adaptation_template_version,omitempty"`
+	ID                 string          `json:"id"`
+	Employee           string          `json:"employee_id"`
+	Author             string          `json:"author_id"`
+	Revision           int64           `json:"revision"`
+	Status             string          `json:"status"`
+	Shared             bool            `json:"shared"`
+	Source             *string         `json:"source_program_id"`
+	SourceVersion      *int64          `json:"source_version"`
+	Basis              json.RawMessage `json:"basis"`
+	Content            domain.Content  `json:"content"`
+	Progress           *float64        `json:"progress"`
 }
 type command struct {
 	ID          string         `json:"command_id"`
@@ -53,11 +56,11 @@ type queryer interface {
 func loadPlan(ctx context.Context, db queryer, id string, lock bool) (plan, error) {
 	var p plan
 	var content []byte
-	q := "SELECT id::text,employee_id::text,author_id::text,revision,status,shared,source_program_id::text,source_version,basis,content FROM plans WHERE id=$1"
+	q := "SELECT id::text,employee_id::text,author_id::text,revision,status,shared,source_program_id::text,source_version,basis,content,hire_id::text,adaptation_template_id::text,adaptation_template_version FROM plans WHERE id=$1"
 	if lock {
 		q += " FOR UPDATE"
 	}
-	err := db.QueryRow(ctx, q, id).Scan(&p.ID, &p.Employee, &p.Author, &p.Revision, &p.Status, &p.Shared, &p.Source, &p.SourceVersion, &p.Basis, &content)
+	err := db.QueryRow(ctx, q, id).Scan(&p.ID, &p.Employee, &p.Author, &p.Revision, &p.Status, &p.Shared, &p.Source, &p.SourceVersion, &p.Basis, &content, &p.Hire, &p.AdaptationTemplate, &p.AdaptationVersion)
 	if err == nil {
 		err = json.Unmarshal(content, &p.Content)
 	}
@@ -110,6 +113,20 @@ func (a *app) record(ctx context.Context, tx pgx.Tx, r *http.Request, p *plan, c
 		payload["task_id"] = task.ID
 		payload["task_status"] = task.Status
 		payload["result_id"] = task.ResultID
+	}
+	if p.Hire != nil {
+		payload["adaptation_id"], payload["hire_id"] = p.ID, *p.Hire
+		payload["template_id"], payload["template_version"] = p.AdaptationTemplate, p.AdaptationVersion
+		kind := "updated"
+		switch c.Action {
+		case "assign":
+			kind = "assigned"
+		case "complete":
+			kind = "completed"
+		case "cancel":
+			kind = "cancelled"
+		}
+		return enqueue(ctx, tx, r, "development.adaptation_"+kind+".v1", p.ID, p.Revision, payload)
 	}
 	return enqueue(ctx, tx, r, "development.plan_updated.v1", p.ID, p.Revision, payload)
 }
@@ -305,8 +322,18 @@ func (a *app) listPlans(w http.ResponseWriter, r *http.Request, actor access) {
 		problem(w, r, err)
 		return
 	}
+	kind := r.URL.Query().Get("kind")
+	if kind != "" && kind != "idp" && kind != "adaptation" {
+		problem(w, r, errInput)
+		return
+	}
 	var total int
 	where := ` FROM plans WHERE employee_id=ANY($1::uuid[]) AND (employee_id<>$2 OR shared OR status<>'draft') AND content->>'title' ILIKE '%'||$3||'%'`
+	if kind == "adaptation" {
+		where += " AND hire_id IS NOT NULL"
+	} else {
+		where += " AND hire_id IS NULL"
+	}
 	err = a.db.QueryRow(r.Context(), "SELECT count(*)"+where, ids, actor.ActorID, q).Scan(&total)
 	if err != nil {
 		problem(w, r, err)
@@ -364,7 +391,7 @@ func (a *app) mutatePlan(w http.ResponseWriter, r *http.Request, _ access) {
 			return
 		}
 	case "submit":
-		if !allowed.CanSelf {
+		if !allowed.CanSelf && !(p.Hire != nil && allowed.CanAssess) {
 			problem(w, r, errForbidden)
 			return
 		}
@@ -428,6 +455,11 @@ func (a *app) mutatePlan(w http.ResponseWriter, r *http.Request, _ access) {
 			err = errInput
 			break
 		}
+		if p.Hire != nil {
+			if err = domain.ValidateAdaptation(c.Content); err != nil {
+				break
+			}
+		}
 		if err = a.validateMaterials(r.Context(), tx, p.ID, c.Content); err != nil {
 			break
 		}
@@ -478,7 +510,8 @@ func (a *app) mutatePlan(w http.ResponseWriter, r *http.Request, _ access) {
 		}
 		p.Status = "cancelled"
 	case "submit":
-		if !allowed.CanSelf || p.Status != "active" || task == nil || task.Criterion != "employee_mark" {
+		if p.Status != "active" || task == nil || task.Criterion != "employee_mark" ||
+			task.Responsible == "manager" && !(p.Hire != nil && manager) || task.Responsible != "manager" && !allowed.CanSelf {
 			err = errForbidden
 			break
 		}

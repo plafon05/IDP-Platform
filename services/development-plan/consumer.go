@@ -26,11 +26,19 @@ func (a *app) stream(bus *eventBus, store *kafkaconsumer.Store, policy kafkacons
 	}
 }
 
-func (a *app) applyTalent(ctx context.Context, tx pgx.Tx, message kafka.Message) error {
+func readEnvelope(message kafka.Message) (envelope, error) {
 	var event envelope
 	if json.Unmarshal(message.Value, &event) != nil || !uuid(event.ID) || !uuid(event.Aggregate) || string(message.Key) != event.Aggregate ||
-		!strings.HasPrefix(event.Type, "talent.") || event.CausationID != nil && !uuid(*event.CausationID) || event.Schema != 1 || event.Version < 1 || !uuid(event.CorrelationID) || event.OccurredAt.IsZero() {
-		return errInput
+		!strings.HasPrefix(event.Type, strings.TrimSuffix(message.Topic, "events.v1")) || event.CausationID != nil && !uuid(*event.CausationID) || event.Schema != 1 || event.Version < 1 || !uuid(event.CorrelationID) || event.OccurredAt.IsZero() {
+		return event, errInput
+	}
+	return event, nil
+}
+
+func (a *app) applyTalent(ctx context.Context, tx pgx.Tx, message kafka.Message) error {
+	event, err := readEnvelope(message)
+	if err != nil {
+		return err
 	}
 	switch event.Type {
 	case "talent.test_version_available.v1", "talent.test_version_access_changed.v1", "talent.test_assignment_created.v1", "talent.test_assignment_rejected.v1", "talent.test_result_finalized.v1":
@@ -52,4 +60,9 @@ func consumeOnce(ctx context.Context, tx pgx.Tx, event envelope, apply func(cont
 		return err
 	}
 	return apply(ctx, tx, event)
+}
+
+func (a *app) hireStream(bus *eventBus, store *kafkaconsumer.Store, policy kafkaconsumer.Policy) *kafkaconsumer.Stream {
+	return &kafkaconsumer.Stream{Store: store, Policy: policy, Apply: a.applyHire, Reader: kafka.ReaderConfig{
+		Brokers: bus.brokers, Dialer: &kafka.Dialer{SASLMechanism: bus.transport.SASL, Timeout: 5 * time.Second}, Topic: "employee.events.v1", GroupID: "development-adaptation-v1", StartOffset: kafka.FirstOffset, MaxBytes: 1e6, MaxWait: time.Second}}
 }

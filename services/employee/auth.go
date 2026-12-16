@@ -234,6 +234,8 @@ func (a *app) register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /internal/v1/development/scope", a.developmentScope)
 	mux.HandleFunc("GET /internal/v1/development/targets", a.developmentTargets)
 	mux.HandleFunc("GET /internal/v1/development/manager/{employee}", a.checkpointManager)
+	mux.HandleFunc("GET /internal/v1/development/hire/{employee}", a.developmentHire)
+	mux.HandleFunc("GET /internal/v1/development/adaptation-target", a.adaptationTarget)
 	mux.HandleFunc("GET /internal/v1/talent/snapshot/{kind}", a.talentSnapshot)
 	local := func(handler http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {

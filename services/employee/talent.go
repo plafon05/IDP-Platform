@@ -274,3 +274,53 @@ func (a *app) checkpointManager(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]*string{"manager_id": manager})
 }
+
+func (a *app) developmentHire(w http.ResponseWriter, r *http.Request) {
+	if !developmentService(r) {
+		fail(w, r, 401, "UNAUTHORIZED")
+		return
+	}
+	employee := r.PathValue("employee")
+	if !uuidField(employee) {
+		fail(w, r, 400, "INVALID_INPUT")
+		return
+	}
+	var id, hire string
+	var position, department, manager *string
+	var active bool
+	err := a.db.QueryRow(r.Context(), `SELECT id::text,hire_id::text,position_id::text,department_id::text,manager_id::text,(active AND hris_employed)
+ FROM employees WHERE id=$1`, employee).Scan(&id, &hire, &position, &department, &manager, &active)
+	if errors.Is(err, pgx.ErrNoRows) {
+		fail(w, r, 404, "NOT_FOUND")
+		return
+	}
+	if err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"employee_id": id, "hire_id": hire, "position_id": position, "department_id": department, "manager_id": manager, "active": active})
+}
+
+func (a *app) adaptationTarget(w http.ResponseWriter, r *http.Request) {
+	if !developmentService(r) {
+		fail(w, r, 401, "UNAUTHORIZED")
+		return
+	}
+	position, department := r.URL.Query().Get("position_id"), r.URL.Query().Get("department_id")
+	if !uuidField(position) || department != "" && !uuidField(department) {
+		fail(w, r, 400, "INVALID_INPUT")
+		return
+	}
+	var valid bool
+	err := a.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM positions WHERE id=$1)
+ AND ($2::text='' OR EXISTS(SELECT 1 FROM departments WHERE id=NULLIF($2,'')::uuid))`, position, department).Scan(&valid)
+	if err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	if !valid {
+		fail(w, r, 404, "NOT_FOUND")
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}

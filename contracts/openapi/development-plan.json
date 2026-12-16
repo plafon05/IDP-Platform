@@ -522,6 +522,18 @@
               "type": "integer",
               "minimum": 0
             }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "idp",
+                "adaptation"
+              ],
+              "default": "idp"
+            }
           }
         ]
       },
@@ -1549,6 +1561,347 @@
           }
         ]
       }
+    },
+    "/api/v1/development/adaptation/templates": {
+      "get": {
+        "summary": "List adaptation templates",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AdaptationTemplate"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Organization HR scope required"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Version or active scope conflict"
+          },
+          "503": {
+            "description": "Dependency unavailable"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create first version of an adaptation template",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "version": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "version"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Organization HR scope required"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Version or active scope conflict"
+          },
+          "503": {
+            "description": "Dependency unavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdaptationTemplateCommand"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/development/adaptation/templates/{id}": {
+      "put": {
+        "summary": "Create an immutable template version for its existing position and department",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "version": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "version"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Organization HR scope required"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Version or active scope conflict"
+          },
+          "503": {
+            "description": "Dependency unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdaptationTemplateCommand"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/development/adaptation/templates/{id}/versions": {
+      "get": {
+        "summary": "Read immutable template versions",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AdaptationTemplateVersion"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Organization HR scope required"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Version or active scope conflict"
+          },
+          "503": {
+            "description": "Dependency unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/development/adaptation/hires": {
+      "get": {
+        "summary": "List hire assignment states",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AdaptationHire"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Organization HR scope required"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Version or active scope conflict"
+          },
+          "503": {
+            "description": "Dependency unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/development/adaptation/hires/{id}/retry": {
+      "post": {
+        "summary": "Retry adaptation assignment for the same hire ID",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "assigned",
+                        "no_template",
+                        "inactive"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Organization HR scope required"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Version or active scope conflict"
+          },
+          "503": {
+            "description": "Dependency unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -1681,6 +2034,13 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 100000
+          },
+          "responsible": {
+            "type": "string",
+            "enum": [
+              "employee",
+              "manager"
+            ]
           }
         },
         "required": [
@@ -2099,6 +2459,18 @@
             "maximum": 100,
             "nullable": true,
             "description": "Percentage rounded down to two decimal places; null for an empty plan."
+          },
+          "hire_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "adaptation_template_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "adaptation_template_version": {
+            "type": "integer",
+            "minimum": 1
           }
         },
         "required": [
@@ -2435,6 +2807,248 @@
           "competency_id",
           "target_level",
           "mode"
+        ]
+      },
+      "AdaptationContent": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "stages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdaptationStage"
+            }
+          }
+        },
+        "required": [
+          "title",
+          "stages"
+        ]
+      },
+      "AdaptationStage": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "due_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3650
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdaptationTask"
+            }
+          }
+        },
+        "required": [
+          "title",
+          "due_days",
+          "tasks"
+        ]
+      },
+      "AdaptationTask": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "due_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3650
+          },
+          "weight": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "responsible": {
+            "type": "string",
+            "enum": [
+              "employee",
+              "manager"
+            ]
+          },
+          "requires_review": {
+            "type": "boolean"
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "title",
+          "instructions",
+          "due_days",
+          "weight",
+          "responsible",
+          "requires_review",
+          "links"
+        ]
+      },
+      "AdaptationTemplateCommand": {
+        "type": "object",
+        "properties": {
+          "position_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "department_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "content": {
+            "$ref": "#/components/schemas/AdaptationContent"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "position_id",
+          "active",
+          "content"
+        ]
+      },
+      "AdaptationTemplate": {
+        "type": "object",
+        "properties": {
+          "position_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "department_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "content": {
+            "$ref": "#/components/schemas/AdaptationContent"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "author_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "position_id",
+          "department_id",
+          "active",
+          "content",
+          "id",
+          "version",
+          "author_id"
+        ]
+      },
+      "AdaptationTemplateVersion": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "author_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "content": {
+            "$ref": "#/components/schemas/AdaptationContent"
+          }
+        },
+        "required": [
+          "template_id",
+          "version",
+          "author_id",
+          "created_at",
+          "content"
+        ]
+      },
+      "AdaptationHire": {
+        "type": "object",
+        "properties": {
+          "hire_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "employee_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "position_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "department_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "assigned",
+              "no_template",
+              "inactive"
+            ]
+          },
+          "hired_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "examined_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "plan_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          }
+        },
+        "required": [
+          "hire_id",
+          "employee_id",
+          "position_id",
+          "department_id",
+          "state",
+          "hired_at",
+          "examined_at",
+          "plan_id"
         ]
       }
     }

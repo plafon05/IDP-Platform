@@ -63,6 +63,7 @@ func main() {
 	}
 	defer bus.transport.CloseIdleConnections()
 	stream := application.stream(bus, store, policy)
+	hires := application.hireStream(bus, store, policy)
 	mux := http.NewServeMux()
 	application.register(mux)
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) {
@@ -73,13 +74,13 @@ func main() {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		state, err := postgres.New(pool).MigrationState(ctx)
-		if err != nil || state.Dirty || state.Version != 6 {
+		if err != nil || state.Dirty || state.Version != 7 {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			json.NewEncoder(w).Encode(map[string]string{"code": "NOT_READY", "message": "Database migration unavailable", "correlation_id": r.Header.Get("X-Request-ID")})
 			return
 		}
-		if !stream.Ready(ctx) {
+		if !stream.Ready(ctx) || !hires.Ready(ctx) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			json.NewEncoder(w).Encode(map[string]string{"code": "KAFKA_CONSUMER_UNAVAILABLE", "message": "Kafka consumption unavailable or awaiting quarantine resolution", "correlation_id": r.Header.Get("X-Request-ID")})
@@ -101,8 +102,11 @@ func main() {
 		defer close(workerDone)
 		consuming := make(chan struct{})
 		go func() { defer close(consuming); stream.Run(ctx) }()
+		hiring := make(chan struct{})
+		go func() { defer close(hiring); hires.Run(ctx) }()
 		application.relay(ctx, bus)
 		<-consuming
+		<-hiring
 	}()
 	go func() {
 		<-ctx.Done()

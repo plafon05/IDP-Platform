@@ -11,6 +11,7 @@ import (
 var ErrInput = errors.New("invalid plan content")
 
 type Task struct {
+	Responsible     string     `json:"responsible,omitempty"`
 	AssignmentError string     `json:"assignment_error,omitempty"`
 	DueAt           *time.Time `json:"due_at"`
 	ID              string     `json:"id"`
@@ -158,7 +159,7 @@ func Prepare(c Content, previous *Content, newID func() string) (Content, error)
 			t.EligibleFrom = nil
 			t.AssignmentID, t.AssignmentState, t.AssignmentError = "", "", ""
 			if exists {
-				if prior.ResultID != "" && (!SameCriterion(prior, *t) || prior.Review != t.Review || prior.Title != t.Title || prior.Instructions != t.Instructions) {
+				if prior.ResultID != "" && (!SameCriterion(prior, *t) || prior.Review != t.Review || prior.Responsible != t.Responsible || prior.Title != t.Title || prior.Instructions != t.Instructions) {
 					return c, ErrInput
 				}
 				if SameCriterion(prior, *t) {
