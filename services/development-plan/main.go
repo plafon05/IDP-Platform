@@ -45,7 +45,7 @@ func main() {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		state, err := postgres.New(pool).MigrationState(ctx)
-		if err != nil || state.Dirty || state.Version != 3 {
+		if err != nil || state.Dirty || state.Version != 5 {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			json.NewEncoder(w).Encode(map[string]string{"code": "NOT_READY", "message": "Database migration unavailable", "correlation_id": r.Header.Get("X-Request-ID")})
@@ -69,7 +69,13 @@ func main() {
 	}
 	defer bus.transport.CloseIdleConnections()
 	workerDone := make(chan struct{})
-	go func() { defer close(workerDone); application.relay(ctx, bus) }()
+	go func() {
+		defer close(workerDone)
+		consuming := make(chan struct{})
+		go func() { defer close(consuming); application.consumeTalent(ctx, bus) }()
+		application.relay(ctx, bus)
+		<-consuming
+	}()
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

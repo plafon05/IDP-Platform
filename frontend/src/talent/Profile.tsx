@@ -2,6 +2,8 @@ import type { CareerGoal } from './api';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Card, Form, Input, Modal, Select, Space, Spin, Table, Tag, Typography } from 'antd';
+import { PersonTests } from './Testing';
+import { DevelopmentRecommendations, PersonLearning } from './Learning';
 import { TalentError } from './Catalog';
 import { catalogKey, catalogPath, required, talentPath, type AssessmentMode, type Catalog, type Gap, type HistoryRecord, type PositionReport, type Request, type TalentProfile } from './api';
 
@@ -118,6 +120,10 @@ export function PersonTalent({ request, employee, name }: { request: Request; em
       {data.personnel.department && <Typography.Paragraph>Подразделение · {data.personnel.department}</Typography.Paragraph>}
       <Typography.Text type="secondary">Кадровые данные обновлены {new Date(data.personnel.synced_at).toLocaleString('ru-RU')}</Typography.Text>
     </Card>
+    {(data.can_self || data.can_assess) && <PersonTests request={request} employee={employee} canSelf={data.can_self} canAssess={data.can_assess}/>}
+    {(data.can_self || data.can_assess) && <PersonLearning request={request} employee={employee}/>}
+    {(data.can_self || data.can_assess) && <DevelopmentRecommendations request={request} employee={employee} catalog={catalog.data}/>}
+
     {data.current ? <GapCard title="Текущий профиль" report={data.current} catalog={catalog.data} profile={data} onAssess={onAssess} />
       : <Alert type="info" showIcon message={data.personnel.mapping === 'unknown'
         ? 'Связанный кадровый профиль отсутствует в справочнике. Обратитесь к HR.' : 'Для текущей должности профиль ещё не назначен.'} />}

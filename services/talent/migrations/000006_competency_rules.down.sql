@@ -1,0 +1,1 @@
+DROP TABLE competency_rule_executions;

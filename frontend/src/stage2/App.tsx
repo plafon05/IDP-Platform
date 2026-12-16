@@ -6,6 +6,8 @@ import { oidcClient, type AuthConfig } from './oidc';
 import { Integrations } from './Integrations';
 import { Departments, Positions } from './Organization';
 import { positionLabel, type Department, type Position } from './organizationTypes';
+import { TestLibrary } from '../talent/Testing';
+import { LearningAdmin } from '../talent/Learning';
 import { TalentCatalog } from '../talent/Catalog';
 import { Development } from '../development/Development';
 import { PersonTalent } from '../talent/Profile';
@@ -199,12 +201,16 @@ function Workspace({ config }: { config: AuthConfig }) {
   </Layout.Header><Layout.Content style={{ maxWidth: 1100, width: '100%', margin: '24px auto', padding: 16 }}>
     <Space wrap style={{ marginBottom: 20 }}><Button onClick={() => setPage('profile')}>Мой профиль</Button>
       <Button onClick={() => setPage("development")}>ИПР</Button>
+      {(integrations || user.roles.includes("manager")) && <Button onClick={() => setPage("tests")}>Библиотека тестов</Button>}
+      {integrations && <Button onClick={() => setPage("learning")}>Обучение LMS</Button>}
       <Button onClick={() => { setTalentEmployee({ id: user.employee_id, name: user.full_name }); setPage('talent'); }}>Моё развитие</Button>
       {user.roles.includes('hr_admin') && <Button onClick={() => setPage('talentCatalog')}>Справочники развития</Button>}
       {(user.roles.includes('hr_admin') || user.roles.includes('manager')) && <Button onClick={() => setPage('employees')}>{user.roles.includes('hr_admin') ? 'Сотрудники' : 'Команда'}</Button>}
       {user.roles.includes('hr_admin') && <><Button onClick={() => setPage('departments')}>Оргструктура</Button><Button onClick={() => setPage('positions')}>Кадровые должности</Button></>}
       {integrations && <Button onClick={() => setPage('integrations')}>Интеграции</Button>}</Space>
     {page === 'development' && <Development request={api} user={user} />}
+    {page === 'tests' && (integrations || user.roles.includes('manager')) && <TestLibrary request={api} actor={user.employee_id} manager={user.roles.includes('manager')} admin={integrations} />}
+    {page === 'learning' && integrations && <LearningAdmin request={api} />}
     {page === 'profile' && <Profile user={user} corporate={config.mode === 'OIDC'} onLogout={() => void logout()} />}
     {page === 'employees' && <Directory user={user} corporate={config.mode === 'OIDC'} openTalent={employee => {
       setTalentEmployee({ id: employee.id, name: employee.full_name }); setPage('talent');

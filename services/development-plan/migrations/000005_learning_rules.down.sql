@@ -1,0 +1,1 @@
+DROP TABLE fired_competency_rules,reached_checkpoints,lms_task_matches;

@@ -1,0 +1,1 @@
+DROP TABLE plan_test_assignments,test_version_projection;

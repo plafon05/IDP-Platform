@@ -390,6 +390,546 @@
           }
         }
       }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "talent.test_version_available.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "test_version_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "template_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "owner_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "published": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "test_version_id",
+            "template_id",
+            "owner_id",
+            "published"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "talent.test_version_access_changed.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "test_version_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "template_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "owner_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "published": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "test_version_id",
+            "template_id",
+            "owner_id",
+            "published"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "talent.test_assignment_created.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "assignment_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "assigned_by": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "test_version_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "deadline": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "duration": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 604800
+            },
+            "task_revision": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "plan_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "task_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "cancelled": {
+              "const": false
+            }
+          },
+          "required": [
+            "assignment_id",
+            "employee_id",
+            "assigned_by",
+            "test_version_id",
+            "deadline",
+            "duration",
+            "task_revision",
+            "plan_id",
+            "task_id",
+            "cancelled"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "talent.test_assignment_rejected.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "assignment_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "assigned_by": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "test_version_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "deadline": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "duration": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 604800
+            },
+            "task_revision": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "plan_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "task_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "version_unavailable"
+              ]
+            }
+          },
+          "required": [
+            "assignment_id",
+            "employee_id",
+            "assigned_by",
+            "test_version_id",
+            "deadline",
+            "duration",
+            "task_revision",
+            "plan_id",
+            "task_id",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "talent.test_result_finalized.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "assignment_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "plan_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "task_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "test_version_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "task_revision": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "result_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "completed": {
+              "const": true
+            },
+            "score": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "finalized_at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "assignment_id",
+            "employee_id",
+            "plan_id",
+            "task_id",
+            "test_version_id",
+            "task_revision",
+            "result_id",
+            "completed",
+            "score",
+            "finalized_at"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "talent.lms_result_updated.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "source_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "course_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "result_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "completed": {
+              "type": "boolean"
+            },
+            "result_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "score": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "assignment_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "source_id",
+            "course_id",
+            "employee_id",
+            "result_id",
+            "completed",
+            "result_at",
+            "score",
+            "assignment_id",
+            "revision"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "talent.competency_rule_rejected.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "rule_execution_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "plan_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "scope_changed",
+                "invalid_level_or_profile",
+                "newer_assessment"
+              ]
+            }
+          },
+          "required": [
+            "rule_execution_id",
+            "plan_id",
+            "employee_id",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "talent.competency_level_changed.v2"
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "employee_id",
+            "author_id",
+            "competency_id",
+            "level",
+            "mode",
+            "record_id",
+            "profile_id",
+            "profile_version",
+            "resolves_id",
+            "method",
+            "assessed_at",
+            "rule_execution_id",
+            "plan_id"
+          ],
+          "properties": {
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "author_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "competency_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "level": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "mode": {
+              "const": "final"
+            },
+            "record_id": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "profile_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "profile_version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "resolves_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "method": {
+              "const": "plan_rule"
+            },
+            "assessed_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "rule_execution_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "plan_id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "talent.competency_level_pending.v2"
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "employee_id",
+            "author_id",
+            "competency_id",
+            "level",
+            "mode",
+            "record_id",
+            "profile_id",
+            "profile_version",
+            "resolves_id",
+            "method",
+            "assessed_at",
+            "rule_execution_id",
+            "plan_id"
+          ],
+          "properties": {
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "author_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "competency_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "level": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "mode": {
+              "const": "pending"
+            },
+            "record_id": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "profile_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "profile_version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "resolves_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "method": {
+              "const": "plan_rule"
+            },
+            "assessed_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "rule_execution_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "plan_id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      }
     }
   ]
 }

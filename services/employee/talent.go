@@ -52,7 +52,7 @@ func (a *app) talentScope(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, 403, "FORBIDDEN")
 			return
 		}
-		writeJSON(w, 200, map[string]any{"catalog_admin": admin, "actor_id": i.EmployeeID})
+		writeJSON(w, 200, map[string]any{"catalog_admin": admin, "actor_id": i.EmployeeID, "is_manager": has(i, "manager")})
 		return
 	}
 
@@ -226,4 +226,51 @@ func (a *app) developmentTargets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, ids)
+}
+
+// ruleManagerScope is a narrow service-to-service check for a queued rule.
+func (a *app) ruleManagerScope(w http.ResponseWriter, r *http.Request) {
+	if !talentService(r) {
+		fail(w, r, 401, "UNAUTHORIZED")
+		return
+	}
+	employee, manager := r.PathValue("employee"), r.PathValue("manager")
+	if !uuidField(employee) || !uuidField(manager) || employee == manager {
+		fail(w, r, 400, "INVALID_INPUT")
+		return
+	}
+	var revision int64
+	err := a.db.QueryRow(r.Context(), `SELECT e.revision FROM employees e JOIN employees m ON m.id=e.manager_id
+ WHERE e.id=$1 AND m.id=$2 AND e.active AND e.hris_employed AND m.active AND m.hris_employed
+ AND EXISTS(SELECT 1 FROM accounts a JOIN role_assignments r ON r.account_id=a.id WHERE a.employee_id=m.id AND r.role='manager')`, employee, manager).Scan(&revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		fail(w, r, 403, "FORBIDDEN")
+		return
+	}
+	if err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	writeJSON(w, 200, map[string]int64{"revision": revision})
+}
+
+func (a *app) checkpointManager(w http.ResponseWriter, r *http.Request) {
+	if !developmentService(r) {
+		fail(w, r, 401, "UNAUTHORIZED")
+		return
+	}
+	employee := r.PathValue("employee")
+	if !uuidField(employee) {
+		fail(w, r, 400, "INVALID_INPUT")
+		return
+	}
+	var manager *string
+	err := a.db.QueryRow(r.Context(), `SELECT (SELECT m.id::text FROM employees e JOIN employees m ON m.id=e.manager_id
+ JOIN accounts a ON a.employee_id=m.id JOIN role_assignments r ON r.account_id=a.id AND r.role='manager'
+ WHERE e.id=$1 AND m.active AND m.hris_employed)`, employee).Scan(&manager)
+	if err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	writeJSON(w, 200, map[string]*string{"manager_id": manager})
 }

@@ -120,6 +120,327 @@
           }
         }
       }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "development.test_assignment_requested.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "assignment_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "assigned_by": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "test_version_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "deadline": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "duration": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 604800
+            },
+            "task_revision": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "plan_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "task_id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "assignment_id",
+            "employee_id",
+            "assigned_by",
+            "test_version_id",
+            "deadline",
+            "duration",
+            "task_revision",
+            "plan_id",
+            "task_id"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "development.test_assignment_updated.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "assignment_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "assigned_by": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "test_version_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "deadline": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "duration": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 604800
+            },
+            "task_revision": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "plan_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "task_id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "assignment_id",
+            "employee_id",
+            "assigned_by",
+            "test_version_id",
+            "deadline",
+            "duration",
+            "task_revision",
+            "plan_id",
+            "task_id"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "development.test_assignment_cancelled.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "assignment_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "assigned_by": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "test_version_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "deadline": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "duration": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 604800
+            },
+            "task_revision": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "plan_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "task_id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "assignment_id",
+            "employee_id",
+            "assigned_by",
+            "test_version_id",
+            "deadline",
+            "duration",
+            "task_revision",
+            "plan_id",
+            "task_id"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "development.checkpoint_reached.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "plan_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "checkpoint_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "manager_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "reached_at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "plan_id",
+            "checkpoint_id",
+            "employee_id",
+            "manager_id",
+            "reached_at"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "development.competency_rule_triggered.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "rule_execution_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "rule_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "rule_revision": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "plan_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "checkpoint_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "competency_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "level": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "final",
+                "pending"
+              ]
+            },
+            "configured_by": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "profile_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "profile_version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "evidence": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "test_result_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "rule_execution_id",
+            "rule_id",
+            "rule_revision",
+            "plan_id",
+            "checkpoint_id",
+            "employee_id",
+            "competency_id",
+            "level",
+            "mode",
+            "configured_by",
+            "profile_id",
+            "profile_version",
+            "evidence",
+            "test_result_id"
+          ],
+          "additionalProperties": false
+        }
+      }
     }
   ]
 }

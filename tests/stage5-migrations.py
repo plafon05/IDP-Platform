@@ -21,11 +21,10 @@ name = 'stage5_check_' + uuid.uuid4().hex
 run('exec', '-T', 'development-plan-db', 'createdb', '-U', 'postgres', name)
 try:
     url = 'postgres://postgres:' + settings['BOOTSTRAP_DB_PASSWORD'] + '@development-plan-db:5432/' + name + '?sslmode=disable'
-    for direction in ['up', 'down', 'up', 'up']:
-        args = ['run', '--rm', '-T', '--no-deps', 'development-plan-migrate', '-path', '/migrations', '-database', url]
-        if direction == 'down': args += ['down', '3']
-        else: args += [direction]
-        run(*args)
+    # Pin the historical stage 5 target once newer migrations exist in the tree.
+    args = ['run', '--rm', '-T', '--no-deps', 'development-plan-migrate', '-path', '/migrations', '-database', url]
+    for command in [('goto', '3'), ('down', '3'), ('goto', '3'), ('goto', '3')]:
+        run(*args, *command)
     assert run('exec', '-T', 'development-plan-db', 'psql', '-U', 'postgres', '-d', name, '-Atqc', 'SELECT version,dirty FROM schema_migrations') == '3|f'
     valid, fractional = run('exec', '-T', 'development-plan-db', 'psql', '-U', 'postgres', '-d', name, '-Atqc', '''
         SELECT development_task_weights_valid('{"stages":[{"tasks":[{"weight":1}]}]}'),

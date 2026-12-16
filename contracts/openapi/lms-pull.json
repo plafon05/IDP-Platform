@@ -1,0 +1,199 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "LMS HTTPS pull provider contract",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/courses": {
+      "get": {
+        "summary": "Read up to 500 courses from the provider",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          }
+        ],
+        "description": "Deployment configures the full HTTPS endpoint. Start with an empty cursor. A nonempty page advances the cursor. At the end return an empty items array and the current cursor. Course and result IDs remain stable across revisions.",
+        "responses": {
+          "200": {
+            "description": "Cursor page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "course_id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string",
+                            "format": "uri",
+                            "pattern": "^https://"
+                          },
+                          "revision": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "active": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "course_id",
+                          "title",
+                          "url",
+                          "revision",
+                          "active"
+                        ]
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string",
+                      "maxLength": 2000
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "next_cursor"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid provider credentials"
+          },
+          "503": {
+            "description": "Provider temporarily unavailable"
+          }
+        }
+      }
+    },
+    "/results": {
+      "get": {
+        "summary": "Read up to 500 results from the provider",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          }
+        ],
+        "description": "Deployment configures the full HTTPS endpoint. Start with an empty cursor. A nonempty page advances the cursor. At the end return an empty items array and the current cursor. Course and result IDs remain stable across revisions.",
+        "responses": {
+          "200": {
+            "description": "Cursor page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "result_id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "course_id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "employee_id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "revision": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "completed": {
+                            "type": "boolean"
+                          },
+                          "result_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "score": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 100000,
+                            "nullable": true
+                          },
+                          "assignment_id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200,
+                            "nullable": true
+                          }
+                        },
+                        "required": [
+                          "result_id",
+                          "course_id",
+                          "employee_id",
+                          "revision",
+                          "completed",
+                          "result_at"
+                        ]
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string",
+                      "maxLength": 2000
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "next_cursor"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid provider credentials"
+          },
+          "503": {
+            "description": "Provider temporarily unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "providerToken": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "security": [
+    {
+      "providerToken": []
+    }
+  ]
+}

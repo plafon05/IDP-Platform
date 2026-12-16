@@ -11,25 +11,36 @@ import (
 var ErrInput = errors.New("invalid plan content")
 
 type Task struct {
-	DueAt        *time.Time `json:"due_at"`
-	ID           string     `json:"id"`
-	Title        string     `json:"title"`
-	Instructions string     `json:"instructions"`
-	Deadline     string     `json:"deadline"`
-	Weight       int        `json:"weight"`
-	Criterion    string     `json:"criterion"`
-	Review       bool       `json:"requires_review"`
-	Links        []string   `json:"links"`
-	Attachments  []string   `json:"attachments"`
-	Status       string     `json:"status"`
-	ResultID     string     `json:"result_id,omitempty"`
+	AssignmentError string     `json:"assignment_error,omitempty"`
+	DueAt           *time.Time `json:"due_at"`
+	ID              string     `json:"id"`
+	Title           string     `json:"title"`
+	Instructions    string     `json:"instructions"`
+	Deadline        string     `json:"deadline"`
+	Weight          int        `json:"weight"`
+	Criterion       string     `json:"criterion"`
+	Course          *CourseRef `json:"course,omitempty"`
+	EligibleFrom    *time.Time `json:"eligible_from,omitempty"`
+	TestVersion     string     `json:"test_version_id,omitempty"`
+	Duration        int        `json:"duration,omitempty"`
+	MinimumScore    *int       `json:"minimum_score,omitempty"`
+	Competencies    []string   `json:"competency_ids,omitempty"`
+	AssignmentID    string     `json:"assignment_id,omitempty"`
+	AssignmentState string     `json:"assignment_state,omitempty"`
+	Review          bool       `json:"requires_review"`
+	Links           []string   `json:"links"`
+	Attachments     []string   `json:"attachments"`
+	Status          string     `json:"status"`
+	ResultScore     *int       `json:"result_score,omitempty"`
+	ResultID        string     `json:"result_id,omitempty"`
 }
 type Stage struct {
-	DueAt    *time.Time `json:"due_at"`
-	ID       string     `json:"id"`
-	Title    string     `json:"title"`
-	Deadline string     `json:"deadline"`
-	Tasks    []Task     `json:"tasks"`
+	Checkpoints []Checkpoint `json:"checkpoints,omitempty"`
+	DueAt       *time.Time   `json:"due_at"`
+	ID          string       `json:"id"`
+	Title       string       `json:"title"`
+	Deadline    string       `json:"deadline"`
+	Tasks       []Task       `json:"tasks"`
 }
 type Content struct {
 	TimeZone      string   `json:"time_zone"`
@@ -66,6 +77,13 @@ func Validate(c Content, instance bool) error {
 	}
 	count := 0
 	for _, stage := range c.Stages {
+		if !instance {
+			for _, point := range stage.Checkpoints {
+				if len(point.Rules) > 0 {
+					return ErrInput
+				}
+			}
+		}
 		if strings.TrimSpace(stage.Title) == "" || len(stage.Title) > 1000 || !date(stage.Deadline) {
 			return ErrInput
 		}
@@ -74,7 +92,7 @@ func Validate(c Content, instance bool) error {
 			if !identifiers(task.Attachments) || len(task.Attachments) > 30 || strings.ContainsRune(task.Title+task.Instructions, 0) {
 				return ErrInput
 			}
-			if count > 500 || strings.TrimSpace(task.Title) == "" || len(task.Title) > 1000 || len(task.Instructions) > 20000 || !date(task.Deadline) || task.Criterion != "employee_mark" || task.Weight <= 0 || task.Weight > 1e6 {
+			if count > 500 || strings.TrimSpace(task.Title) == "" || len(task.Title) > 1000 || len(task.Instructions) > 20000 || !date(task.Deadline) || !validCriterion(task) || task.Weight <= 0 || task.Weight > 1e6 {
 				return ErrInput
 			}
 		}
@@ -115,6 +133,7 @@ func Prepare(c Content, previous *Content, newID func() string) (Content, error)
 		}
 	}
 	seen := map[string]bool{}
+	taskIDs := map[string]string{}
 	for si := range c.Stages {
 		s := &c.Stages[si]
 		if s.Tasks == nil {
@@ -129,15 +148,26 @@ func Prepare(c Content, previous *Content, newID func() string) (Content, error)
 		seen[s.ID] = true
 		for ti := range s.Tasks {
 			t := &s.Tasks[ti]
+			originalID := strings.ToLower(t.ID)
+			t.ID = originalID
+			t.TestVersion = strings.ToLower(t.TestVersion)
 			prior, exists := old[t.ID]
 			t.Status = "not_started"
 			t.ResultID = ""
+			t.ResultScore = nil
+			t.EligibleFrom = nil
+			t.AssignmentID, t.AssignmentState, t.AssignmentError = "", "", ""
 			if exists {
-				if prior.ResultID != "" && (prior.Criterion != t.Criterion || prior.Review != t.Review || prior.Title != t.Title || prior.Instructions != t.Instructions) {
+				if prior.ResultID != "" && (!SameCriterion(prior, *t) || prior.Review != t.Review || prior.Title != t.Title || prior.Instructions != t.Instructions) {
 					return c, ErrInput
 				}
-				t.Status = prior.Status
-				t.ResultID = prior.ResultID
+				if SameCriterion(prior, *t) {
+					t.Status = prior.Status
+					t.ResultID = prior.ResultID
+					t.ResultScore = prior.ResultScore
+					t.EligibleFrom = prior.EligibleFrom
+					t.AssignmentID, t.AssignmentState, t.AssignmentError = prior.AssignmentID, prior.AssignmentState, prior.AssignmentError
+				}
 			} else {
 				t.ID = newID()
 			}
@@ -145,9 +175,15 @@ func Prepare(c Content, previous *Content, newID func() string) (Content, error)
 				return c, ErrInput
 			}
 			seen[t.ID] = true
+			if originalID != "" {
+				if taskIDs[originalID] != "" {
+					return c, ErrInput
+				}
+				taskIDs[originalID] = t.ID
+			}
 		}
 	}
-	return c, nil
+	return prepareCheckpoints(c, previous, newID, taskIDs)
 }
 
 func identifiers(ids []string) bool {
@@ -209,4 +245,25 @@ func ResolveDeadlines(c Content, zone string, assigned bool) (Content, error) {
 		}
 	}
 	return c, nil
+}
+
+func validCriterion(task Task) bool {
+	if !identifiers(task.Competencies) || task.MinimumScore != nil && (*task.MinimumScore < 0 || *task.MinimumScore > 100000) {
+		return false
+	}
+	switch task.Criterion {
+	case "employee_mark":
+		return task.TestVersion == "" && task.Duration == 0 && task.MinimumScore == nil && task.Course == nil
+	case "lms_result":
+		return task.TestVersion == "" && task.Duration == 0 && task.Course.valid()
+	case "test_result":
+		return task.Course == nil && task.TestVersion != "" && identifiers([]string{task.TestVersion}) && task.Duration >= 1 && task.Duration <= 604800
+	default:
+		return false
+	}
+}
+
+func SameCriterion(a, b Task) bool {
+	return a.Criterion == b.Criterion && a.TestVersion == b.TestVersion && sameCourse(a.Course, b.Course) && (a.MinimumScore == nil && b.MinimumScore == nil ||
+		a.MinimumScore != nil && b.MinimumScore != nil && *a.MinimumScore == *b.MinimumScore)
 }

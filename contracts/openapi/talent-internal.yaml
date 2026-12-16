@@ -30,6 +30,7 @@ paths:
                 properties:
                   actor_id: {type: string, format: uuid}
                   catalog_admin: {type: boolean}
+                  is_manager: {type: boolean}
                   revision: {type: integer, format: int64, minimum: 1}
                   can_self: {type: boolean}
                   can_assess: {type: boolean}
@@ -37,6 +38,36 @@ paths:
         '401': {description: Service identity or actor could not be authenticated}
         '403': {description: Current authorization denied}
         '503': {description: Employee failed to resolve scope}
+  /internal/v1/talent/manager-scope/{employee}/{manager}:
+    servers:
+      - url: http://employee:8080
+    get:
+      summary: Verify the current direct manager and role before applying a queued competency rule
+      security:
+        - serviceToken: []
+      parameters:
+        - name: employee
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: manager
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: The relationship is current and both employee records are active
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision]
+                properties:
+                  revision: {type: integer, format: int64, minimum: 1}
+        '400': {description: Invalid identifier}
+        '401': {description: Talent service credential rejected}
+        '403': {description: 'Manager role, activity, or relationship is no longer current'}
+        '503': {description: Scope temporarily unavailable}
   /internal/v1/talent/snapshot/{kind}:
     servers:
       - url: http://employee:8080

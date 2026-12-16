@@ -1,0 +1,1 @@
+DROP TABLE test_answers,test_attempts,test_assignments,test_versions,test_templates;

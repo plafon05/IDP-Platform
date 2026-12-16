@@ -110,8 +110,10 @@ func (a *app) applyEvent(ctx context.Context, message kafka.Message) error {
 			return fmt.Errorf("invalid department snapshot: %w", errInput)
 		}
 		err = putDepartment(ctx, tx, payload)
-	default:
-		// Other event types do not define personnel or department state for Talent.
+	case "development.test_assignment_requested.v1", "development.test_assignment_updated.v1", "development.test_assignment_cancelled.v1":
+		err = applyTestAssignment(ctx, tx, event)
+	case "development.competency_rule_triggered.v1":
+		err = a.applyCompetencyRule(ctx, tx, event)
 	}
 	if err != nil {
 		return err
@@ -120,11 +122,12 @@ func (a *app) applyEvent(ctx context.Context, message kafka.Message) error {
 }
 
 type eventBus struct {
-	brokers   []string
-	dialer    *kafka.Dialer
-	transport *kafka.Transport
-	ready     atomic.Bool
-	snapshot  atomic.Bool
+	brokers          []string
+	dialer           *kafka.Dialer
+	transport        *kafka.Transport
+	ready            atomic.Bool
+	snapshot         atomic.Bool
+	developmentReady atomic.Bool
 }
 
 func newEventBus() (*eventBus, error) {
@@ -142,8 +145,16 @@ func newEventBus() (*eventBus, error) {
 
 func (a *app) runWorkers(ctx context.Context, bus *eventBus) {
 	var workers sync.WaitGroup
-	workers.Add(3)
-	go func() { defer workers.Done(); a.consume(ctx, bus) }()
+	workers.Add(4)
+	if a.lms != nil {
+		workers.Add(1)
+		go func() { defer workers.Done(); a.syncLMS(ctx) }()
+	}
+	go func() { defer workers.Done(); a.consume(ctx, bus, personnelTopic, "talent-v1", &bus.ready) }()
+	go func() {
+		defer workers.Done()
+		a.consume(ctx, bus, "development.events.v1", "talent-development-v1", &bus.developmentReady)
+	}()
 	go func() { defer workers.Done(); a.relay(ctx, bus) }()
 	go func() { defer workers.Done(); a.syncSnapshots(ctx, bus) }()
 	workers.Wait()
@@ -161,19 +172,19 @@ func pause(ctx context.Context, delay time.Duration) bool {
 	}
 }
 
-func (a *app) consume(ctx context.Context, bus *eventBus) {
+func (a *app) consume(ctx context.Context, bus *eventBus, topic, group string, ready *atomic.Bool) {
 	reader := kafka.NewReader(kafka.ReaderConfig{
-		Brokers: bus.brokers, Dialer: bus.dialer, Topic: personnelTopic, GroupID: "talent-v1",
+		Brokers: bus.brokers, Dialer: bus.dialer, Topic: topic, GroupID: group,
 		StartOffset: kafka.FirstOffset, CommitInterval: 0, MaxBytes: 1e6, MaxWait: time.Second,
 	})
 	defer reader.Close()
 
 	for ctx.Err() == nil {
 		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
-		_, err := bus.dialer.LookupPartitions(probe, "tcp", bus.brokers[0], personnelTopic)
+		_, err := bus.dialer.LookupPartitions(probe, "tcp", bus.brokers[0], topic)
 		cancel()
 		if err == nil {
-			bus.ready.Store(true)
+			ready.Store(true)
 			break
 		}
 		slog.Warn("Talent Kafka metadata unavailable")
@@ -187,13 +198,13 @@ func (a *app) consume(ctx context.Context, bus *eventBus) {
 		cancel()
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 			probe, stop := context.WithTimeout(ctx, 4*time.Second)
-			_, err = bus.dialer.LookupPartitions(probe, "tcp", bus.brokers[0], personnelTopic)
+			_, err = bus.dialer.LookupPartitions(probe, "tcp", bus.brokers[0], topic)
 			stop()
-			bus.ready.Store(err == nil)
+			ready.Store(err == nil)
 			continue
 		}
 		if err != nil {
-			bus.ready.Store(false)
+			ready.Store(false)
 			if ctx.Err() == nil {
 				slog.Warn("Talent Kafka fetch failed")
 			}
@@ -208,7 +219,7 @@ func (a *app) consume(ctx context.Context, bus *eventBus) {
 				err = reader.CommitMessages(operation, message)
 			}
 			cancel()
-			bus.ready.Store(err == nil)
+			ready.Store(err == nil)
 			if err == nil || ctx.Err() != nil {
 				break
 			}

@@ -7,6 +7,32 @@ security:
   - serviceToken: []
     actorAssertion: []
 paths:
+  /internal/v1/development/manager/{employee}:
+    servers:
+      - url: http://employee:8080
+    get:
+      summary: Resolve the current manager recipient for a checkpoint notice
+      security:
+        - serviceToken: []
+      parameters:
+        - name: employee
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Active direct manager with the manager role, when present
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [manager_id]
+                properties:
+                  manager_id: {type: string, format: uuid, nullable: true}
+        '400': {description: Invalid employee identifier}
+        '401': {description: Invalid Development service credential}
+        '503': {description: Employee unavailable}
+
   /internal/v1/development/scope:
     servers: [{url: 'http://employee:8080'}]
     post:

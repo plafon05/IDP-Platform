@@ -20,13 +20,16 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"idp-platform/talent/internal/infrastructure/lms"
 	"idp-platform/talent/internal/infrastructure/postgres"
 )
 
 type app struct {
-	db         *pgxpool.Pool
-	gatewayKey *rsa.PublicKey
-	employee   *http.Client
+	db             *pgxpool.Pool
+	lms            *lms.Client
+	lmsConfigError bool
+	gatewayKey     *rsa.PublicKey
+	employee       *http.Client
 }
 
 func newApp(db *pgxpool.Pool) (*app, error) {
@@ -120,6 +123,7 @@ func serviceToken(r *http.Request, key string) bool {
 type access struct {
 	ActorID      string `json:"actor_id"`
 	Revision     int64  `json:"revision"`
+	IsManager    bool   `json:"is_manager"`
 	CatalogAdmin bool   `json:"catalog_admin"`
 	CanSelf      bool   `json:"can_self"`
 	CanAssess    bool   `json:"can_assess"`
@@ -214,6 +218,12 @@ func (a *app) protected(admin bool, handler talentHandler) http.HandlerFunc {
 
 func (a *app) register(mux *http.ServeMux) {
 	const api = "/api/v1/talent/"
+	a.registerTesting(mux, api)
+	mux.HandleFunc("GET "+api+"people/{employee}/recommendations", a.protected(false, a.recommendations))
+	mux.HandleFunc("GET "+api+"people/{employee}/learning-results", a.protected(false, a.personLearning))
+	mux.HandleFunc("GET "+api+"learning/courses", a.protected(false, a.learningCatalog))
+	mux.HandleFunc("PUT "+api+"learning/employee-mappings/{id}", a.protected(true, a.learningMapping))
+	mux.HandleFunc("PUT "+api+"learning/course-mappings", a.protected(true, a.learningCourseMapping))
 	mux.HandleFunc("GET "+api+"program-catalog", a.protected(false, a.programCatalog))
 	mux.HandleFunc("GET /internal/v1/development/people/{employee}/basis", a.protected(false, a.developmentBasis))
 	mux.HandleFunc("GET "+api+"catalog", a.protected(false, a.catalog))

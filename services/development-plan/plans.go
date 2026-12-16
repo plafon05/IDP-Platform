@@ -78,6 +78,12 @@ func idFromDB(ctx context.Context, db queryer) (string, error) {
 	return id, err
 }
 func (a *app) record(ctx context.Context, tx pgx.Tx, r *http.Request, p *plan, c command, task *domain.Task, actor, fingerprint string) error {
+	if err := syncTestAssignments(r, tx, p, actor); err != nil {
+		return err
+	}
+	if err := a.checkpoints(r, tx, p, actor); err != nil {
+		return err
+	}
 	p.Progress = domain.Progress(p.Content)
 	body, err := json.Marshal(p.Content)
 	if err != nil {
@@ -100,7 +106,7 @@ func (a *app) record(ctx context.Context, tx pgx.Tx, r *http.Request, p *plan, c
 		return err
 	}
 	payload := map[string]any{"plan_id": p.ID, "employee_id": p.Employee, "status": p.Status, "progress": p.Progress, "revision": p.Revision, "action": c.Action}
-	if task != nil && (c.Action == "submit" || c.Action == "review") {
+	if task != nil && task.ResultID != "" && (c.Action == "submit" || c.Action == "review") {
 		payload["task_id"] = task.ID
 		payload["task_status"] = task.Status
 		payload["result_id"] = task.ResultID
@@ -189,6 +195,12 @@ func (a *app) createPlan(w http.ResponseWriter, r *http.Request, _ access) {
 		problem(w, r, errInput)
 		return
 	}
+	if c.Program == nil {
+		if err = validateTestVersions(r.Context(), tx, c.Content, nil, allowed.ActorID); err != nil {
+			problem(w, r, err)
+			return
+		}
+	}
 	var idErr error
 	content, err := domain.Prepare(c.Content, nil, func() string {
 		id, e := idFromDB(r.Context(), tx)
@@ -205,12 +217,10 @@ func (a *app) createPlan(w http.ResponseWriter, r *http.Request, _ access) {
 		return
 	}
 	p := plan{Employee: c.Employee, Author: allowed.ActorID, Revision: 1, Status: "draft", Source: c.Program, SourceVersion: c.Version, Content: content}
-	if c.UseTalent {
-		p.Basis, err = a.talentBasis(r, c.Employee)
-		if err != nil {
-			problem(w, r, err)
-			return
-		}
+	p.Basis, err = a.talentBasis(r, c.Employee)
+	if err != nil {
+		problem(w, r, err)
+		return
 	}
 	p.ID, err = idFromDB(r.Context(), tx)
 	if err == nil {
@@ -421,6 +431,9 @@ func (a *app) mutatePlan(w http.ResponseWriter, r *http.Request, _ access) {
 		if err = a.validateMaterials(r.Context(), tx, p.ID, c.Content); err != nil {
 			break
 		}
+		if err = validateTestVersions(r.Context(), tx, c.Content, &p.Content, allowed.ActorID); err != nil {
+			break
+		}
 		var idErr error
 		p.Content, err = domain.Prepare(c.Content, &p.Content, func() string {
 			id, e := idFromDB(r.Context(), tx)
@@ -465,7 +478,7 @@ func (a *app) mutatePlan(w http.ResponseWriter, r *http.Request, _ access) {
 		}
 		p.Status = "cancelled"
 	case "submit":
-		if !allowed.CanSelf || p.Status != "active" || task == nil {
+		if !allowed.CanSelf || p.Status != "active" || task == nil || task.Criterion != "employee_mark" {
 			err = errForbidden
 			break
 		}
@@ -488,10 +501,7 @@ func (a *app) mutatePlan(w http.ResponseWriter, r *http.Request, _ access) {
 		}
 		if err == nil {
 			task.ResultID = result
-			task.Status = "completed"
-			if task.Review {
-				task.Status = "on_review"
-			}
+			task.Status = domain.Completion(*task, domain.TaskResult{Source: "employee_mark", Completed: true})
 		}
 	case "review":
 		if !manager || p.Status != "active" || task == nil {

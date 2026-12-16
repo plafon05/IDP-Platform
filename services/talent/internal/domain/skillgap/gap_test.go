@@ -24,3 +24,22 @@ func TestCalculateUsesOnlyTheFinalLevel(t *testing.T) {
 		}
 	}
 }
+
+func TestRecommendDeduplicatesCompetenciesAndOrdersSources(t *testing.T) {
+	a, b := 2, 3
+	gaps := []Row{
+		{Requirement: Requirement{CompetencyID: "one"}, Status: "deficit", Delta: &a},
+		{Requirement: Requirement{CompetencyID: "one"}, Status: "deficit", Delta: &b},
+		{Requirement: Requirement{CompetencyID: "missing"}, Status: "not_assessed"},
+	}
+	candidates := []DevelopmentCandidate{
+		{ID: "task", Kind: "task", Competencies: []string{"one", "one"}},
+		{ID: "course", Kind: "lms_course", Competencies: []string{"one"}},
+		{ID: "missing", Kind: "plan", Competencies: []string{"missing"}},
+	}
+	result := Recommend(gaps, candidates, 2)
+	if len(result.Items) != 2 || result.Items[0].Kind != "lms_course" || result.Items[1].Score != 3 ||
+		len(result.AssessFirst) != 1 || result.AssessFirst[0] != "missing" {
+		t.Fatalf("unexpected recommendations: %+v", result)
+	}
+}

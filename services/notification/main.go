@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"idp-platform/notification/internal/infrastructure/postgres"
 	"log/slog"
@@ -31,7 +32,18 @@ func main() {
 		os.Exit(1)
 	}
 	defer pool.Close()
+	pem, err := os.ReadFile("/keys/gateway.pub")
+	if err != nil {
+		logger.Error("Notification trust configuration unavailable")
+		os.Exit(1)
+	}
+	key, err := jwt.ParseRSAPublicKeyFromPEM(pem)
+	if err != nil {
+		logger.Error("invalid Notification trust configuration")
+		os.Exit(1)
+	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/notifications/checkpoints", checkpointNotices(pool, key))
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{"status": "ok", "service": name})
@@ -40,7 +52,7 @@ func main() {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		state, err := postgres.New(pool).MigrationState(ctx)
-		if err != nil || state.Dirty || state.Version != 2 {
+		if err != nil || state.Dirty || state.Version != 3 {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			json.NewEncoder(w).Encode(map[string]string{"code": "NOT_READY", "message": "Database migration unavailable", "correlation_id": r.Header.Get("X-Request-ID")})
@@ -58,7 +70,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	var workers sync.WaitGroup
-	workers.Add(2)
+	workers.Add(3)
+	go func() { defer workers.Done(); consumeCheckpoints(ctx, pool) }()
 	go func() { defer workers.Done(); consumeMail(ctx, pool) }()
 	go func() { defer workers.Done(); delivery(ctx, pool) }()
 	go func() {

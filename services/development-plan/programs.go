@@ -26,8 +26,12 @@ func (a *app) programs(w http.ResponseWriter, r *http.Request, actor access) {
 		problem(w, r, errForbidden)
 		return
 	}
+	a.programList(w, r, actor, false)
+}
+
+func (a *app) programList(w http.ResponseWriter, r *http.Request, actor access, publicOnly bool) {
 	rows, err := a.db.Query(r.Context(), `SELECT id::text,author_id::text,version,published,archived,content FROM programs
- WHERE author_id=$1 OR (published AND NOT archived) ORDER BY content->>'title',id`, actor.ActorID)
+ WHERE (author_id=$1 AND NOT $2) OR (published AND NOT archived) ORDER BY content->>'title',id`, actor.ActorID, publicOnly)
 	if err != nil {
 		problem(w, r, err)
 		return
@@ -57,6 +61,10 @@ func (a *app) programs(w http.ResponseWriter, r *http.Request, actor access) {
 		}
 		if competency := r.URL.Query().Get("competency_id"); competency != "" && !contains(p.Content.CompetencyIDs, competency) {
 			continue
+		}
+		if publicOnly {
+			p.Author = ""
+			p.Content = domain.Content{Title: p.Content.Title, CompetencyIDs: p.Content.CompetencyIDs, Stages: recommendableStages(p.Content.Stages)}
 		}
 		result = append(result, p)
 	}
@@ -174,6 +182,10 @@ func (a *app) saveProgram(w http.ResponseWriter, r *http.Request, actor access) 
 			problem(w, r, err)
 			return
 		}
+		if err = validateTestVersions(r.Context(), tx, c.Content, &p.Content, actor.ActorID); err != nil {
+			problem(w, r, err)
+			return
+		}
 		var idErr error
 		p.Content, err = domain.Prepare(c.Content, nil, func() string {
 			value, e := idFromDB(r.Context(), tx)
@@ -242,4 +254,16 @@ func (a *app) programVersions(w http.ResponseWriter, r *http.Request, actor acce
 		return
 	}
 	respond(w, 200, data)
+}
+
+func recommendableStages(stages []domain.Stage) []domain.Stage {
+	result := make([]domain.Stage, 0, len(stages))
+	for _, stage := range stages {
+		tasks := make([]domain.Task, 0, len(stage.Tasks))
+		for _, task := range stage.Tasks {
+			tasks = append(tasks, domain.Task{ID: task.ID, Title: task.Title, Competencies: task.Competencies})
+		}
+		result = append(result, domain.Stage{Tasks: tasks})
+	}
+	return result
 }

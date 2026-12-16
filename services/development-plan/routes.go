@@ -40,6 +40,10 @@ func (a *app) register(mux *http.ServeMux) {
 			problem(w, r, err)
 			return
 		}
+		if r.URL.Query().Get("recommendations") == "true" && !allowed.IsManager && !allowed.CatalogAdmin {
+			a.programList(w, r, allowed, true)
+			return
+		}
 		a.programs(w, r, allowed)
 	})
 }

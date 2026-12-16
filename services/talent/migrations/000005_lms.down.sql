@@ -1,0 +1,1 @@
+DROP TABLE lms_sync_state,lms_result_publications,lms_results,lms_employee_mappings,lms_course_competencies,lms_courses;

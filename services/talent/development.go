@@ -61,27 +61,15 @@ func (a *app) developmentBasis(w http.ResponseWriter, r *http.Request, allowed a
 
 // programCatalog delegates the actor to the owner of the program library.
 func (a *app) programCatalog(w http.ResponseWriter, r *http.Request, _ access) {
-	req, err := http.NewRequestWithContext(r.Context(), "GET", "http://development-plan:8080/internal/v1/program-catalog?"+r.URL.RawQuery, nil)
+	query := r.URL.Query()
+	query.Del("recommendations")
+	data, status, err := a.fetchProgramCatalog(r, query.Encode())
 	if err != nil {
 		problem(w, r, err)
 		return
 	}
-	req.Header.Set("X-Service-Token", os.Getenv("TALENT_DEVELOPMENT_TOKEN"))
-	req.Header.Set("X-Actor-Assertion", r.Header.Get("X-Actor-Assertion"))
-	req.Header.Set("X-Request-ID", r.Header.Get("X-Request-ID"))
-	response, err := a.employee.Do(req)
-	if err != nil {
-		problem(w, r, err)
-		return
-	}
-	defer response.Body.Close()
-	switch response.StatusCode {
+	switch status {
 	case 200:
-		var data json.RawMessage
-		if err = json.NewDecoder(io.LimitReader(response.Body, 8<<20)).Decode(&data); err != nil {
-			problem(w, r, err)
-			return
-		}
 		respond(w, 200, data)
 	case 400:
 		problem(w, r, errInput)
@@ -92,4 +80,24 @@ func (a *app) programCatalog(w http.ResponseWriter, r *http.Request, _ access) {
 	default:
 		problem(w, r, errors.New("Development catalog unavailable"))
 	}
+}
+
+func (a *app) fetchProgramCatalog(r *http.Request, query string) (json.RawMessage, int, error) {
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "http://development-plan:8080/internal/v1/program-catalog?"+query, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("X-Service-Token", os.Getenv("TALENT_DEVELOPMENT_TOKEN"))
+	req.Header.Set("X-Actor-Assertion", r.Header.Get("X-Actor-Assertion"))
+	req.Header.Set("X-Request-ID", r.Header.Get("X-Request-ID"))
+	resp, err := a.employee.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+	var data json.RawMessage
+	if resp.StatusCode == 200 {
+		err = json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&data)
+	}
+	return data, resp.StatusCode, err
 }

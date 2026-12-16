@@ -92,6 +92,12 @@ services:
       - ./.secrets/gateway.pub:/keys/gateway.pub:ro
     build: ./services/talent
     environment:
+      LMS_SOURCE_ID: ${LMS_SOURCE_ID:-}
+      LMS_COURSES_URL: ${LMS_COURSES_URL:-}
+      LMS_RESULTS_URL: ${LMS_RESULTS_URL:-}
+      LMS_TOKEN: ${LMS_TOKEN:-}
+      LMS_INTERVAL: ${LMS_INTERVAL:-5m}
+      LMS_TIMEOUT: ${LMS_TIMEOUT:-8s}
       DEVELOPMENT_TALENT_TOKEN: ${DEVELOPMENT_TALENT_TOKEN:?Set DEVELOPMENT_TALENT_TOKEN}
       TALENT_DEVELOPMENT_TOKEN: ${TALENT_DEVELOPMENT_TOKEN:?Set TALENT_DEVELOPMENT_TOKEN}
       SERVICE_NAME: talent
@@ -180,6 +186,8 @@ services:
         condition: service_healthy
   notification:
     networks: [default, auth-events]
+    volumes:
+      - ./.secrets/gateway.pub:/keys/gateway.pub:ro
     build: ./services/notification
     environment:
       SERVICE_NAME: notification

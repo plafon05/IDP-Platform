@@ -1585,7 +1585,9 @@
           "criterion": {
             "type": "string",
             "enum": [
-              "employee_mark"
+              "employee_mark",
+              "test_result",
+              "lms_result"
             ]
           },
           "requires_review": {
@@ -1626,6 +1628,59 @@
             "nullable": true,
             "readOnly": true,
             "description": "End of the deadline calendar day in the frozen plan zone, converted to UTC; draft task deadline is mandatory before assignment."
+          },
+          "test_version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "duration": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 604800
+          },
+          "minimum_score": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000,
+            "nullable": true
+          },
+          "course": {
+            "$ref": "#/components/schemas/CourseReference"
+          },
+          "eligible_from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "competency_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "assignment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "assignment_state": {
+            "type": "string",
+            "enum": [
+              "preparing",
+              "ready",
+              "finished",
+              "rejected"
+            ]
+          },
+          "assignment_error": {
+            "type": "string",
+            "enum": [
+              "version_unavailable"
+            ]
+          },
+          "result_score": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000
           }
         },
         "required": [
@@ -1659,6 +1714,12 @@
             "nullable": true,
             "readOnly": true,
             "description": "End of the deadline calendar day in the frozen plan zone, converted to UTC; draft task deadline is mandatory before assignment."
+          },
+          "checkpoints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Checkpoint"
+            }
           }
         },
         "required": [
@@ -2133,7 +2194,9 @@
             "minimum": 1
           },
           "use_talent_basis": {
-            "type": "boolean"
+            "type": "boolean",
+            "deprecated": true,
+            "description": "Legacy input accepted. Talent basis is captured on every creation."
           },
           "content": {
             "$ref": "#/components/schemas/Content"
@@ -2144,7 +2207,7 @@
           "employee_id",
           "content"
         ],
-        "description": "Manager creates a private draft for a current subordinate. Source program/version are supplied together; immutable content and files receive independent bindings. start_date/end_date are mandatory for plans. Without source, content defines stages/tasks. Optional basis is obtained server-to-server from Talent."
+        "description": "Manager creates a private draft for a current subordinate. Source program/version are supplied together; immutable content and files receive independent bindings. start_date/end_date are mandatory for plans. Without source, content defines stages/tasks. The basis is captured server-to-server from Talent at creation. An unmapped position and absence of a goal are explicitly represented in the snapshot."
       },
       "ProgramCommand": {
         "type": "object",
@@ -2262,6 +2325,116 @@
           "code",
           "message",
           "correlation_id"
+        ]
+      },
+      "CourseReference": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "course_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "external_assignment_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "source_id",
+          "course_id"
+        ]
+      },
+      "Checkpoint": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "task_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "reached": {
+            "type": "boolean"
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompetencyRule"
+            }
+          }
+        },
+        "required": [
+          "title",
+          "task_ids"
+        ]
+      },
+      "CompetencyRule": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "competency_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "target_level": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "final",
+              "pending"
+            ]
+          },
+          "test_task_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minimum_score": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000
+          },
+          "configured_by": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "processing",
+              "final",
+              "pending",
+              "scope_changed",
+              "invalid_level_or_profile",
+              "newer_assessment"
+            ]
+          }
+        },
+        "required": [
+          "competency_id",
+          "target_level",
+          "mode"
         ]
       }
     }
