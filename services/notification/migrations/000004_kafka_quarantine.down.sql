@@ -1,0 +1,1 @@
+DROP TABLE kafka_quarantine,kafka_consumer_progress;

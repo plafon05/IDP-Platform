@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"idp-platform/kafkaconsumer"
 	"idp-platform/talent/internal/infrastructure/postgres"
 	"log/slog"
 	"net/http"
@@ -29,6 +30,26 @@ func main() {
 		os.Exit(1)
 	}
 	defer pool.Close()
+	store, err := kafkaconsumer.NewStore(pool, "")
+	if err != nil {
+		logger.Error(err.Error())
+		os.Exit(1)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "kafka-quarantine" {
+		operation, stop := context.WithTimeout(context.Background(), 15*time.Second)
+		defer stop()
+		if err = store.Operator(operation, os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			logger.Error(err.Error())
+			os.Exit(1)
+		}
+		return
+	}
+	policy, err := kafkaconsumer.ConfiguredPolicy()
+	if err != nil {
+		logger.Error(err.Error())
+		os.Exit(1)
+	}
+
 	a, err := newApp(pool)
 	if err != nil {
 		logger.Error("invalid Talent trust configuration")
@@ -46,6 +67,8 @@ func main() {
 		logger.Error("invalid Kafka configuration")
 		os.Exit(1)
 	}
+	personnel := a.stream(bus, store, policy, personnelTopic, "talent-v1")
+	development := a.stream(bus, store, policy, "development.events.v1", "talent-development-v1")
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{"status": "ok", "service": name})
@@ -54,10 +77,16 @@ func main() {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		state, err := postgres.New(pool).MigrationState(ctx)
-		if err != nil || state.Dirty || state.Version != 7 || (!bus.ready.Load() || !bus.developmentReady.Load() || !bus.snapshot.Load()) {
+		if err != nil || state.Dirty || state.Version != 8 || !bus.snapshot.Load() {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			json.NewEncoder(w).Encode(map[string]string{"code": "NOT_READY", "message": "Required Talent dependency unavailable", "correlation_id": r.Header.Get("X-Request-ID")})
+			return
+		}
+		if !personnel.Ready(ctx) || !development.Ready(ctx) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			json.NewEncoder(w).Encode(map[string]string{"code": "KAFKA_CONSUMER_UNAVAILABLE", "message": "Kafka consumption unavailable or awaiting quarantine resolution", "correlation_id": r.Header.Get("X-Request-ID")})
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -74,7 +103,7 @@ func main() {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		a.runWorkers(ctx, bus)
+		a.runWorkers(ctx, bus, personnel, development)
 	}()
 	shutdownDone := make(chan struct{})
 	go func() {

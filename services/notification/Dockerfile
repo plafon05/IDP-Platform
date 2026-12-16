@@ -1,5 +1,6 @@
 FROM golang:1.24-alpine AS build
 WORKDIR /src
+COPY --from=kafka-consumer . /platform/kafkaconsumer
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .

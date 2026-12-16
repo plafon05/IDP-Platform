@@ -16,6 +16,7 @@ defaults = {
     "BOOTSTRAP_DB_PASSWORD": secrets.token_hex(24),
     "BOOTSTRAP_MINIO_USER": "idp-local",
     "BOOTSTRAP_MINIO_PASSWORD": secrets.token_hex(24),
+    "KAFKA_MAIL_QUARANTINE_KEY": secrets.token_hex(32),
     "INTERNAL_SERVICE_TOKEN": secrets.token_hex(32),
     "LOCAL_UID": str(os.getuid()),
     "LOCAL_GID": str(os.getgid()),

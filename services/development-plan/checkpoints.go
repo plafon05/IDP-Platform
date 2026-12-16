@@ -141,15 +141,35 @@ func (a *app) applyRuleOutcome(ctx context.Context, tx pgx.Tx, event envelope) e
 		Execution string `json:"rule_execution_id"`
 		Plan      string `json:"plan_id"`
 		Mode      string `json:"mode"`
+		Method    string `json:"method"`
+		Employee  string `json:"employee_id"`
 		Reason    string `json:"reason"`
 	}
 	if err := json.Unmarshal(event.Payload, &result); err != nil {
 		return errInput
 	}
-	if result.Execution == "" {
-		return nil
+	if !uuid(result.Execution) || !uuid(result.Plan) || !uuid(result.Employee) {
+		return errInput
 	}
-	if !uuid(result.Execution) || !uuid(result.Plan) {
+	var status string
+	switch event.Type {
+	case "talent.competency_rule_rejected.v1":
+		if result.Execution != event.Aggregate || !contains([]string{"scope_changed", "invalid_level_or_profile", "newer_assessment"}, result.Reason) {
+			return errInput
+		}
+		status = result.Reason
+	case "talent.competency_level_changed.v2", "talent.competency_level_pending.v2":
+		if result.Employee != event.Aggregate || result.Method != "plan_rule" {
+			return errInput
+		}
+		status = "final"
+		if event.Type == "talent.competency_level_pending.v2" {
+			status = "pending"
+		}
+		if result.Mode != status {
+			return errInput
+		}
+	default:
 		return errInput
 	}
 	p, err := loadPlan(ctx, tx, result.Plan, true)
@@ -159,11 +179,10 @@ func (a *app) applyRuleOutcome(ctx context.Context, tx pgx.Tx, event envelope) e
 	if err != nil {
 		return err
 	}
-	var ruleID string
-	status := result.Mode
-	if result.Reason != "" {
-		status = result.Reason
+	if p.Employee != result.Employee {
+		return errInput
 	}
+	var ruleID string
 	err = tx.QueryRow(ctx, "UPDATE fired_competency_rules SET outcome=$3 WHERE id=$1 AND plan_id=$2 AND outcome IS NULL RETURNING rule_id::text",
 		result.Execution, p.ID, status).Scan(&ruleID)
 	if errors.Is(err, pgx.ErrNoRows) {

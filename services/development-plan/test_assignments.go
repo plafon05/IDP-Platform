@@ -134,13 +134,14 @@ func (a *app) applyTestEvent(ctx context.Context, tx pgx.Tx, event envelope) err
 		var v struct {
 			ID        string `json:"test_version_id"`
 			Owner     string `json:"owner_id"`
-			Published bool   `json:"published"`
+			Template  string `json:"template_id"`
+			Published *bool  `json:"published"`
 		}
-		if json.Unmarshal(event.Payload, &v) != nil || v.ID != event.Aggregate || !uuid(v.Owner) {
+		if json.Unmarshal(event.Payload, &v) != nil || v.ID != event.Aggregate || !uuid(v.Template) || !uuid(v.Owner) || v.Published == nil {
 			return errInput
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO test_version_projection(id,owner_id,published,revision) VALUES($1,$2,$3,$4)
- ON CONFLICT(id) DO UPDATE SET published=excluded.published,revision=excluded.revision WHERE test_version_projection.revision<excluded.revision`, v.ID, v.Owner, v.Published, event.Version)
+ ON CONFLICT(id) DO UPDATE SET published=excluded.published,revision=excluded.revision WHERE test_version_projection.revision<excluded.revision`, v.ID, v.Owner, *v.Published, event.Version)
 		return err
 	}
 	var v struct {
@@ -152,6 +153,10 @@ func (a *app) applyTestEvent(ctx context.Context, tx pgx.Tx, event envelope) err
 	}
 	if json.Unmarshal(event.Payload, &v) != nil || v.ID != event.Aggregate || !uuid(v.Plan) || !uuid(v.Task) || !uuid(v.Employee) ||
 		!uuid(v.Version) || v.Revision != event.Version {
+		return errInput
+	}
+	if event.Type == "talent.test_result_finalized.v1" && (!uuid(v.Result) || !v.Completed || v.Score != nil && (*v.Score < 0 || *v.Score > 100000)) ||
+		event.Type == "talent.test_assignment_rejected.v1" && v.Reason != "version_unavailable" {
 		return errInput
 	}
 	p, err := loadPlan(ctx, tx, v.Plan, true)
@@ -187,9 +192,6 @@ func (a *app) applyTestEvent(ctx context.Context, tx pgx.Tx, event envelope) err
 		task.AssignmentState = "rejected"
 		task.AssignmentError = v.Reason
 	case "talent.test_result_finalized.v1":
-		if !uuid(v.Result) || !v.Completed || v.Score != nil && (*v.Score < 0 || *v.Score > 100000) {
-			return errInput
-		}
 		if task.Status == "completed" || task.Status == "on_review" {
 			return nil
 		}

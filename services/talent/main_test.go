@@ -36,7 +36,7 @@ func TestCorrelationReplacesClientIdentity(t *testing.T) {
 // remain invalid under the UUID contract, even during local recovery.
 func TestLegacyEnvelopeRejectedBeforeDatabase(t *testing.T) {
 	body := []byte(`{"event_id":"11111111-1111-4111-8111-111111111111","event_type":"employee.hired.v1","aggregate_id":"22222222-2222-4222-8222-222222222222","aggregate_version":1,"schema_version":1,"occurred_at":"2026-12-11T11:09:07Z","correlation_id":"0123456789abcdef0123456789abcdef","causation_id":null,"payload":{}}`)
-	if err := (&app{}).applyEvent(context.Background(), kafka.Message{Key: []byte("22222222-2222-4222-8222-222222222222"), Value: body}); !errors.Is(err, errInput) {
+	if err := (&app{}).applyEvent(context.Background(), nil, kafka.Message{Key: []byte("22222222-2222-4222-8222-222222222222"), Value: body}); !errors.Is(err, errInput) {
 		t.Fatalf("legacy correlation must be rejected: %v", err)
 	}
 }

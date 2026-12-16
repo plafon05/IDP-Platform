@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/segmentio/kafka-go"
 	"github.com/segmentio/kafka-go/sasl/plain"
+	"idp-platform/kafkaconsumer"
 	"idp-platform/talent/internal/infrastructure/postgres"
 )
 
@@ -78,18 +79,22 @@ func putDepartment(ctx context.Context, tx pgx.Tx, d department) error {
 	})
 }
 
-func (a *app) applyEvent(ctx context.Context, message kafka.Message) error {
+func (a *app) applyEvent(ctx context.Context, tx pgx.Tx, message kafka.Message) error {
 	var event envelope
 	if json.Unmarshal(message.Value, &event) != nil || event.Type == "" ||
 		!uuid(event.ID) || !uuid(event.Aggregate) || event.Aggregate != string(message.Key) ||
 		event.Version < 1 || event.Schema != 1 || event.OccurredAt.IsZero() || !uuid(event.CorrelationID) || !optionalUUID(event.CausationID) {
 		return fmt.Errorf("invalid envelope: %w", errInput)
 	}
-	tx, err := a.db.Begin(ctx)
-	if err != nil {
+	if !strings.HasPrefix(event.Type, strings.TrimSuffix(message.Topic, "events.v1")) {
+		return fmt.Errorf("event producer mismatch: %w", errInput)
+	}
+	if err := kafkaconsumer.CheckVersion(event.Type,
+		"employee.hired.v1", "employee.updated.v1", "employee.deactivated.v1", "employee.organization_changed.v1",
+		"development.test_assignment_requested.v1", "development.test_assignment_updated.v1", "development.test_assignment_cancelled.v1",
+		"development.competency_rule_triggered.v1"); err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
 	tag, err := tx.Exec(ctx, "INSERT INTO processed_events(event_id) VALUES($1) ON CONFLICT DO NOTHING", event.ID)
 	if err != nil {
 		return err
@@ -115,19 +120,14 @@ func (a *app) applyEvent(ctx context.Context, message kafka.Message) error {
 	case "development.competency_rule_triggered.v1":
 		err = a.applyCompetencyRule(ctx, tx, event)
 	}
-	if err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	return err
 }
 
 type eventBus struct {
-	brokers          []string
-	dialer           *kafka.Dialer
-	transport        *kafka.Transport
-	ready            atomic.Bool
-	snapshot         atomic.Bool
-	developmentReady atomic.Bool
+	brokers   []string
+	dialer    *kafka.Dialer
+	transport *kafka.Transport
+	snapshot  atomic.Bool
 }
 
 func newEventBus() (*eventBus, error) {
@@ -143,18 +143,16 @@ func newEventBus() (*eventBus, error) {
 	}, nil
 }
 
-func (a *app) runWorkers(ctx context.Context, bus *eventBus) {
+func (a *app) runWorkers(ctx context.Context, bus *eventBus, streams ...*kafkaconsumer.Stream) {
 	var workers sync.WaitGroup
-	workers.Add(4)
+	workers.Add(2 + len(streams))
 	if a.lms != nil {
 		workers.Add(1)
 		go func() { defer workers.Done(); a.syncLMS(ctx) }()
 	}
-	go func() { defer workers.Done(); a.consume(ctx, bus, personnelTopic, "talent-v1", &bus.ready) }()
-	go func() {
-		defer workers.Done()
-		a.consume(ctx, bus, "development.events.v1", "talent-development-v1", &bus.developmentReady)
-	}()
+	for _, stream := range streams {
+		go func() { defer workers.Done(); stream.Run(ctx) }()
+	}
 	go func() { defer workers.Done(); a.relay(ctx, bus) }()
 	go func() { defer workers.Done(); a.syncSnapshots(ctx, bus) }()
 	workers.Wait()
@@ -172,63 +170,16 @@ func pause(ctx context.Context, delay time.Duration) bool {
 	}
 }
 
-func (a *app) consume(ctx context.Context, bus *eventBus, topic, group string, ready *atomic.Bool) {
-	reader := kafka.NewReader(kafka.ReaderConfig{
-		Brokers: bus.brokers, Dialer: bus.dialer, Topic: topic, GroupID: group,
-		StartOffset: kafka.FirstOffset, CommitInterval: 0, MaxBytes: 1e6, MaxWait: time.Second,
-	})
-	defer reader.Close()
-
-	for ctx.Err() == nil {
-		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
-		_, err := bus.dialer.LookupPartitions(probe, "tcp", bus.brokers[0], topic)
-		cancel()
-		if err == nil {
-			ready.Store(true)
-			break
-		}
-		slog.Warn("Talent Kafka metadata unavailable")
-		if !pause(ctx, 5*time.Second) {
-			return
-		}
-	}
-	for ctx.Err() == nil {
-		fetch, cancel := context.WithTimeout(ctx, 25*time.Second)
-		message, err := reader.FetchMessage(fetch)
-		cancel()
-		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-			probe, stop := context.WithTimeout(ctx, 4*time.Second)
-			_, err = bus.dialer.LookupPartitions(probe, "tcp", bus.brokers[0], topic)
-			stop()
-			ready.Store(err == nil)
-			continue
-		}
-		if err != nil {
-			ready.Store(false)
-			if ctx.Err() == nil {
-				slog.Warn("Talent Kafka fetch failed")
+func (a *app) stream(bus *eventBus, store *kafkaconsumer.Store, policy kafkaconsumer.Policy, topic, group string) *kafkaconsumer.Stream {
+	return &kafkaconsumer.Stream{Store: store, Policy: policy,
+		Reader: kafka.ReaderConfig{Brokers: bus.brokers, Dialer: bus.dialer, Topic: topic, GroupID: group, StartOffset: kafka.FirstOffset, MaxBytes: 1e6, MaxWait: time.Second},
+		Apply: func(ctx context.Context, tx pgx.Tx, message kafka.Message) error {
+			err := a.applyEvent(ctx, tx, message)
+			if errors.Is(err, errInput) {
+				return kafkaconsumer.ErrInvalid
 			}
-			pause(ctx, time.Second)
-			continue
-		}
-		delay := time.Second
-		for ctx.Err() == nil {
-			operation, cancel := context.WithTimeout(ctx, 5*time.Second)
-			err = a.applyEvent(operation, message)
-			if err == nil {
-				err = reader.CommitMessages(operation, message)
-			}
-			cancel()
-			ready.Store(err == nil)
-			if err == nil || ctx.Err() != nil {
-				break
-			}
-			slog.Warn("Talent Kafka event awaiting retry", "partition", message.Partition, "offset", message.Offset, "invalid_event", errors.Is(err, errInput))
-			if !pause(ctx, delay) {
-				break
-			}
-			delay = min(30*time.Second, 2*delay)
-		}
+			return err
+		},
 	}
 }
 
@@ -241,6 +192,7 @@ func (a *app) syncSnapshots(ctx context.Context, bus *eventBus) {
 		delay := time.Hour
 		if err != nil {
 			if ctx.Err() == nil {
+				bus.snapshot.Store(false)
 				slog.Warn("Talent Employee snapshot incomplete")
 			}
 			delay = 10 * time.Second

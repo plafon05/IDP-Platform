@@ -3,6 +3,7 @@ module idp-platform/development-plan
 go 1.24.0
 
 require (
+	idp-platform/kafkaconsumer v0.0.0
 	github.com/golang-jwt/jwt/v5 v5.2.2
 	github.com/jackc/pgx/v5 v5.7.6
 	github.com/minio/minio-go/v7 v7.0.95
@@ -31,3 +32,5 @@ require (
 	golang.org/x/sys v0.33.0 // indirect
 	golang.org/x/text v0.26.0 // indirect
 )
+
+replace idp-platform/kafkaconsumer => ../../platform/kafkaconsumer

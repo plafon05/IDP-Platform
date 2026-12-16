@@ -31,13 +31,13 @@ for service, previous, current in [("talent", 3, 7), ("development-plan", 3, 5),
                        "-Atqc", "SELECT version,dirty FROM schema_migrations")
         run(*args, "up", str(previous))
         assert version() == f"{previous}|f"
-        run(*args, "up")
+        run(*args, "goto", str(current))
         assert version() == f"{current}|f"
         run(*args, "down", str(current-previous))
         assert version() == f"{previous}|f"
-        run(*args, "up")
-        run(*args, "up")
+        run(*args, "goto", str(current))
+        run(*args, "goto", str(current))
         assert version() == f"{current}|f"
-        print(f"{service}: database migration {previous} → {current} → {previous} → {current}, repeated up passed")
+        print(f"{service}: database migration {previous} → {current} → {previous} → {current}, repeated target passed")
     finally:
         run("exec", "-T", db, "dropdb", "-U", "postgres", name)

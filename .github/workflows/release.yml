@@ -68,6 +68,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
+          build-contexts: kafka-consumer=./platform/kafkaconsumer
           push: true
           tags: |
             ${{ steps.image.outputs.name }}:${{ steps.image.outputs.version }}

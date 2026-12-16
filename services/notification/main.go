@@ -9,6 +9,9 @@ import (
 	"fmt"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/segmentio/kafka-go"
+	"github.com/segmentio/kafka-go/sasl/plain"
+	"idp-platform/kafkaconsumer"
 	"idp-platform/notification/internal/infrastructure/postgres"
 	"log/slog"
 	"net/http"
@@ -32,6 +35,26 @@ func main() {
 		os.Exit(1)
 	}
 	defer pool.Close()
+	store, err := kafkaconsumer.NewStore(pool, os.Getenv("KAFKA_MAIL_QUARANTINE_KEY"))
+	if err != nil {
+		logger.Error(err.Error())
+		os.Exit(1)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "kafka-quarantine" {
+		operation, stop := context.WithTimeout(context.Background(), 15*time.Second)
+		defer stop()
+		if err = store.Operator(operation, os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			logger.Error(err.Error())
+			os.Exit(1)
+		}
+		return
+	}
+	policy, err := kafkaconsumer.ConfiguredPolicy()
+	if err != nil {
+		logger.Error(err.Error())
+		os.Exit(1)
+	}
+
 	pem, err := os.ReadFile("/keys/gateway.pub")
 	if err != nil {
 		logger.Error("Notification trust configuration unavailable")
@@ -42,6 +65,18 @@ func main() {
 		logger.Error("invalid Notification trust configuration")
 		os.Exit(1)
 	}
+	if os.Getenv("KAFKA_MAIL_QUARANTINE_KEY") == "" {
+		logger.Error("missing Kafka mail quarantine key")
+		os.Exit(1)
+	}
+	brokers := strings.Split(os.Getenv("KAFKA_BROKERS"), ",")
+	dialer := &kafka.Dialer{Timeout: 5 * time.Second, SASLMechanism: plain.Mechanism{Username: "notification", Password: os.Getenv("KAFKA_PASSWORD")}}
+	mail := &kafkaconsumer.Stream{Store: store, Policy: policy, Apply: applyMail,
+		Reader: kafka.ReaderConfig{Brokers: brokers, Dialer: dialer, Topic: kafkaconsumer.MailTopic, GroupID: "notification-auth-mail-v1",
+			StartOffset: kafka.FirstOffset, MaxBytes: 1e6, MaxWait: time.Second}}
+	points := &kafkaconsumer.Stream{Store: store, Policy: policy, Apply: applyCheckpoint,
+		Reader: kafka.ReaderConfig{Brokers: brokers, Dialer: dialer, Topic: "development.events.v1", GroupID: "notification-checkpoints-v1",
+			StartOffset: kafka.FirstOffset, MaxBytes: 1e6, MaxWait: time.Second}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/notifications/checkpoints", checkpointNotices(pool, key))
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) {
@@ -52,10 +87,16 @@ func main() {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		state, err := postgres.New(pool).MigrationState(ctx)
-		if err != nil || state.Dirty || state.Version != 3 {
+		if err != nil || state.Dirty || state.Version != 4 {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			json.NewEncoder(w).Encode(map[string]string{"code": "NOT_READY", "message": "Database migration unavailable", "correlation_id": r.Header.Get("X-Request-ID")})
+			return
+		}
+		if !mail.Ready(ctx) || !points.Ready(ctx) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			json.NewEncoder(w).Encode(map[string]string{"code": "KAFKA_CONSUMER_UNAVAILABLE", "message": "Kafka consumption unavailable or awaiting quarantine resolution", "correlation_id": r.Header.Get("X-Request-ID")})
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -71,8 +112,8 @@ func main() {
 	defer stop()
 	var workers sync.WaitGroup
 	workers.Add(3)
-	go func() { defer workers.Done(); consumeCheckpoints(ctx, pool) }()
-	go func() { defer workers.Done(); consumeMail(ctx, pool) }()
+	go func() { defer workers.Done(); points.Run(ctx) }()
+	go func() { defer workers.Done(); mail.Run(ctx) }()
 	go func() { defer workers.Done(); delivery(ctx, pool) }()
 	go func() {
 		<-ctx.Done()

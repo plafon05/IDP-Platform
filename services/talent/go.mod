@@ -3,6 +3,7 @@ module idp-platform/talent
 go 1.24.0
 
 require (
+	idp-platform/kafkaconsumer v0.0.0
 	github.com/golang-jwt/jwt/v5 v5.2.2
 	github.com/jackc/pgx/v5 v5.7.6
 	github.com/segmentio/kafka-go v0.4.48
@@ -18,3 +19,5 @@ require (
 	golang.org/x/sync v0.13.0 // indirect
 	golang.org/x/text v0.24.0 // indirect
 )
+
+replace idp-platform/kafkaconsumer => ../../platform/kafkaconsumer

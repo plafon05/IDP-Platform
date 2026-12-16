@@ -5,16 +5,15 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/segmentio/kafka-go"
-	"github.com/segmentio/kafka-go/sasl/plain"
-	"log/slog"
+	"idp-platform/kafkaconsumer"
 	"mime"
 	"net"
 	"net/mail"
 	"net/smtp"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 )
@@ -32,58 +31,20 @@ type mailEvent struct {
 	} `json:"payload"`
 }
 
-func consumeMail(ctx context.Context, db *pgxpool.Pool) {
-	reader := kafka.NewReader(kafka.ReaderConfig{Dialer: &kafka.Dialer{Timeout: 5 * time.Second, SASLMechanism: plain.Mechanism{Username: "notification", Password: os.Getenv("KAFKA_PASSWORD")}}, Brokers: strings.Split(os.Getenv("KAFKA_BROKERS"), ","), Topic: "employee.auth-mail", GroupID: "notification-auth-mail-v1", MaxBytes: 1e6, CommitInterval: 0})
-	defer reader.Close()
-	for ctx.Err() == nil {
-		message, err := reader.FetchMessage(ctx)
-		if err != nil {
-			continue
-		}
-		var event mailEvent
-		if err = json.Unmarshal(message.Value, &event); err != nil || event.Version != 1 || event.Type != "employee.auth_mail_requested.v1" || !validMailEvent(event) {
-			slog.Error("auth-mail consumer blocked: invalid event", "service", "notification", "partition", message.Partition, "offset", message.Offset)
-			// Preserve offset at the invalid event. Readiness diagnostics can inspect lag.
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(time.Second):
-			}
-			<-ctx.Done()
-			return
-		}
-		for ctx.Err() == nil {
-			tx, err := db.Begin(ctx)
-			if err != nil {
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(time.Second):
-				}
-				continue
-			}
-			tag, err := tx.Exec(ctx, "INSERT INTO processed_events(event_id) VALUES($1) ON CONFLICT DO NOTHING", event.ID)
-			if err == nil && tag.RowsAffected() == 1 && event.Payload.Expires.After(time.Now()) {
-				_, err = tx.Exec(ctx, "INSERT INTO delivery_jobs(event_id,correlation_id,recipient,subject,body,expires_at) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING", event.ID, event.Correlation, event.Payload.Recipient, event.Payload.Subject, event.Payload.Body, event.Payload.Expires)
-			}
-			if err == nil {
-				err = tx.Commit(ctx)
-			} else {
-				_ = tx.Rollback(ctx)
-			}
-			if err == nil {
-				if err = reader.CommitMessages(ctx, message); err == nil {
-					break
-				}
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(time.Second):
-			}
-		}
+func applyMail(ctx context.Context, tx pgx.Tx, message kafka.Message) error {
+	var event mailEvent
+	if json.Unmarshal(message.Value, &event) != nil || event.Version != 1 || event.Type != "employee.auth_mail_requested.v1" || !validMailEvent(event) {
+		return kafkaconsumer.ErrInvalid
 	}
+	tag, err := tx.Exec(ctx, "INSERT INTO processed_events(event_id) VALUES($1) ON CONFLICT DO NOTHING", event.ID)
+	if err != nil || tag.RowsAffected() == 0 || !event.Payload.Expires.After(time.Now()) {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO delivery_jobs(event_id,correlation_id,recipient,subject,body,expires_at)
+ VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, event.ID, event.Correlation, event.Payload.Recipient, event.Payload.Subject, event.Payload.Body, event.Payload.Expires)
+	return err
 }
+
 func delivery(ctx context.Context, db *pgxpool.Pool) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -169,7 +130,7 @@ func sendMail(ctx context.Context, id, to, subject, body string) error {
 }
 
 func validMailEvent(event mailEvent) bool {
-	if !regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`).MatchString(event.ID) {
+	if !checkpointID(event.ID) || !checkpointID(event.Correlation) {
 		return false
 	}
 	parsed, err := mail.ParseAddress(event.Payload.Recipient)

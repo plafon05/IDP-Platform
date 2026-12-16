@@ -6,7 +6,7 @@ import urllib.request
 import urllib.error
 
 compose = ["docker", "compose", "--env-file", os.environ.get("BOOTSTRAP_ENV_FILE", ".env.bootstrap"), "-f", "docker-compose.yml"]
-versions = {"employee": 6, "talent": 7, "development-plan": 5, "notification": 3, "analytics": 1}
+versions = {"employee": 6, "talent": 8, "development-plan": 6, "notification": 4, "analytics": 1}
 
 def run(*args, input=None, check=True):
     return subprocess.run(compose + list(args), input=input, capture_output=True, check=check)

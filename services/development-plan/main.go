@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"idp-platform/development-plan/internal/infrastructure/postgres"
+	"idp-platform/kafkaconsumer"
 	"log/slog"
 	"net/http"
 	"os"
@@ -30,11 +31,38 @@ func main() {
 		os.Exit(1)
 	}
 	defer pool.Close()
+	store, err := kafkaconsumer.NewStore(pool, "")
+	if err != nil {
+		logger.Error(err.Error())
+		os.Exit(1)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "kafka-quarantine" {
+		operation, stop := context.WithTimeout(context.Background(), 15*time.Second)
+		defer stop()
+		if err = store.Operator(operation, os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			logger.Error(err.Error())
+			os.Exit(1)
+		}
+		return
+	}
+	policy, err := kafkaconsumer.ConfiguredPolicy()
+	if err != nil {
+		logger.Error(err.Error())
+		os.Exit(1)
+	}
+
 	application, err := newApp(pool)
 	if err != nil {
 		logger.Error("invalid Development configuration")
 		os.Exit(1)
 	}
+	bus, err := newEventBus()
+	if err != nil {
+		logger.Error("invalid broker configuration")
+		os.Exit(1)
+	}
+	defer bus.transport.CloseIdleConnections()
+	stream := application.stream(bus, store, policy)
 	mux := http.NewServeMux()
 	application.register(mux)
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) {
@@ -45,10 +73,16 @@ func main() {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		state, err := postgres.New(pool).MigrationState(ctx)
-		if err != nil || state.Dirty || state.Version != 5 {
+		if err != nil || state.Dirty || state.Version != 6 {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			json.NewEncoder(w).Encode(map[string]string{"code": "NOT_READY", "message": "Database migration unavailable", "correlation_id": r.Header.Get("X-Request-ID")})
+			return
+		}
+		if !stream.Ready(ctx) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			json.NewEncoder(w).Encode(map[string]string{"code": "KAFKA_CONSUMER_UNAVAILABLE", "message": "Kafka consumption unavailable or awaiting quarantine resolution", "correlation_id": r.Header.Get("X-Request-ID")})
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -62,17 +96,11 @@ func main() {
 	server := &http.Server{Addr: ":8080", Handler: correlation(mux), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	bus, err := newEventBus()
-	if err != nil {
-		logger.Error("invalid broker configuration")
-		os.Exit(1)
-	}
-	defer bus.transport.CloseIdleConnections()
 	workerDone := make(chan struct{})
 	go func() {
 		defer close(workerDone)
 		consuming := make(chan struct{})
-		go func() { defer close(consuming); application.consumeTalent(ctx, bus) }()
+		go func() { defer close(consuming); stream.Run(ctx) }()
 		application.relay(ctx, bus)
 		<-consuming
 	}()

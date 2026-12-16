@@ -5,18 +5,16 @@ import (
 	"crypto/rsa"
 	"crypto/subtle"
 	"encoding/json"
-	"errors"
-	"log/slog"
+	"github.com/jackc/pgx/v5"
+	"idp-platform/kafkaconsumer"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/segmentio/kafka-go"
-	"github.com/segmentio/kafka-go/sasl/plain"
 )
 
 func checkpointID(value string) bool {
@@ -24,75 +22,38 @@ func checkpointID(value string) bool {
 	return len(value) == 36 && id.Scan(value) == nil && id.Valid
 }
 
-func applyCheckpoint(ctx context.Context, db *pgxpool.Pool, message kafka.Message) error {
+func applyCheckpoint(ctx context.Context, tx pgx.Tx, message kafka.Message) error {
 	var event struct {
-		ID        string `json:"event_id"`
-		Aggregate string `json:"aggregate_id"`
-		Type      string `json:"event_type"`
-		Version   int    `json:"schema_version"`
-		Payload   struct {
-			Plan       string    `json:"plan_id"`
-			Checkpoint string    `json:"checkpoint_id"`
-			Employee   string    `json:"employee_id"`
-			Manager    *string   `json:"manager_id"`
-			Reached    time.Time `json:"reached_at"`
-		} `json:"payload"`
+		ID        string          `json:"event_id"`
+		Aggregate string          `json:"aggregate_id"`
+		Type      string          `json:"event_type"`
+		Version   int             `json:"schema_version"`
+		Payload   json.RawMessage `json:"payload"`
 	}
-	if err := json.Unmarshal(message.Value, &event); err != nil {
-		return errors.New("invalid Development event")
+	if json.Unmarshal(message.Value, &event) != nil || event.Type == "" {
+		return kafkaconsumer.ErrInvalid
 	}
-	if event.Type != "development.checkpoint_reached.v1" {
-		return nil
+	const reached = "development.checkpoint_reached.v1"
+	if event.Type != reached {
+		return kafkaconsumer.CheckVersion(event.Type, reached)
 	}
-	v := event.Payload
-	if !checkpointID(event.ID) || event.Aggregate != v.Checkpoint || string(message.Key) != v.Checkpoint || event.Version != 1 ||
-		!checkpointID(v.Checkpoint) || !checkpointID(v.Plan) || !checkpointID(v.Employee) || v.Reached.IsZero() ||
-		v.Manager != nil && !checkpointID(*v.Manager) {
-		return errors.New("invalid checkpoint event")
+	var v struct {
+		Plan       string    `json:"plan_id"`
+		Checkpoint string    `json:"checkpoint_id"`
+		Employee   string    `json:"employee_id"`
+		Manager    *string   `json:"manager_id"`
+		Reached    time.Time `json:"reached_at"`
 	}
-	_, err := db.Exec(ctx, `INSERT INTO checkpoint_notices(recipient_id,event_id,checkpoint_id,plan_id,reached_at)
+	if json.Unmarshal(event.Payload, &v) != nil || !checkpointID(event.ID) || event.Aggregate != v.Checkpoint ||
+		string(message.Key) != v.Checkpoint || event.Version != 1 || !checkpointID(v.Checkpoint) || !checkpointID(v.Plan) ||
+		!checkpointID(v.Employee) || v.Reached.IsZero() || v.Manager != nil && !checkpointID(*v.Manager) {
+		return kafkaconsumer.ErrInvalid
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO checkpoint_notices(recipient_id,event_id,checkpoint_id,plan_id,reached_at)
  SELECT DISTINCT recipient,$1::uuid,$2::uuid,$3::uuid,$4::timestamptz
  FROM unnest(ARRAY[$5::uuid,$6::uuid]) AS recipients(recipient) WHERE recipient IS NOT NULL
  ON CONFLICT DO NOTHING`, event.ID, v.Checkpoint, v.Plan, v.Reached, v.Employee, v.Manager)
 	return err
-}
-
-func consumeCheckpoints(ctx context.Context, db *pgxpool.Pool) {
-	reader := kafka.NewReader(kafka.ReaderConfig{Dialer: &kafka.Dialer{Timeout: 5 * time.Second,
-		SASLMechanism: plain.Mechanism{Username: "notification", Password: os.Getenv("KAFKA_PASSWORD")}},
-		Brokers: strings.Split(os.Getenv("KAFKA_BROKERS"), ","), Topic: "development.events.v1",
-		GroupID: "notification-checkpoints-v1", StartOffset: kafka.FirstOffset, MaxBytes: 1e6, MaxWait: time.Second})
-	defer reader.Close()
-	retry := func() {
-		timer := time.NewTimer(time.Second)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-		case <-timer.C:
-		}
-	}
-	for ctx.Err() == nil {
-		message, err := reader.FetchMessage(ctx)
-		if err != nil {
-			retry()
-			continue
-		}
-		for ctx.Err() == nil {
-			operation, cancel := context.WithTimeout(ctx, 5*time.Second)
-			err = applyCheckpoint(operation, db, message)
-			if err == nil {
-				err = reader.CommitMessages(operation, message)
-			}
-			cancel()
-			if err == nil {
-				break
-			}
-			if ctx.Err() == nil {
-				slog.Warn("Checkpoint notice awaiting retry", "partition", message.Partition, "offset", message.Offset)
-			}
-			retry()
-		}
-	}
 }
 
 func checkpointNotices(db *pgxpool.Pool, key *rsa.PublicKey) http.HandlerFunc {
