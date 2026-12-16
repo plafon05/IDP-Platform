@@ -18,7 +18,7 @@ jobs:
         run: npm ci && npm run lint && npm test && npm run build
       - name: Check modules
         run: |
-          for service in services/*; do
+          for service in platform/kafkaconsumer services/*; do
             (cd "$service" && go test -race ./... && go vet ./... && go build ./...) || exit 1
           done
       - name: Local configuration
