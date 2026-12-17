@@ -1,0 +1,419 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "IDP Notification API",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "/api/v1"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/notifications": {
+      "get": {
+        "summary": "Read own notifications and unread count. Omit after to receive the most recent items.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Inbox"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Current scope denied"
+          },
+          "404": {
+            "description": "Notification not found"
+          },
+          "409": {
+            "description": "Delivery cannot be retried"
+          },
+          "429": {
+            "description": "Connection limit"
+          },
+          "503": {
+            "description": "Dependency temporarily unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ]
+      }
+    },
+    "/notifications/stream": {
+      "get": {
+        "summary": "Stream committed notifications. Resume with Last-Event-ID or after. Reconnect after the bounded authenticated stream expires.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Current scope denied"
+          },
+          "404": {
+            "description": "Notification not found"
+          },
+          "409": {
+            "description": "Delivery cannot be retried"
+          },
+          "429": {
+            "description": "Connection limit"
+          },
+          "503": {
+            "description": "Dependency temporarily unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ]
+      }
+    },
+    "/notifications/settings": {
+      "get": {
+        "summary": "Read category and channel preferences",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Preference"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Current scope denied"
+          },
+          "404": {
+            "description": "Notification not found"
+          },
+          "409": {
+            "description": "Delivery cannot be retried"
+          },
+          "429": {
+            "description": "Connection limit"
+          },
+          "503": {
+            "description": "Dependency temporarily unavailable"
+          }
+        }
+      },
+      "put": {
+        "summary": "Update a category preference. Mandatory in-app categories remain enabled.",
+        "responses": {
+          "204": {
+            "description": "Saved"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Current scope denied"
+          },
+          "404": {
+            "description": "Notification not found"
+          },
+          "409": {
+            "description": "Delivery cannot be retried"
+          },
+          "429": {
+            "description": "Connection limit"
+          },
+          "503": {
+            "description": "Dependency temporarily unavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Preference"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/notifications/{id}/read": {
+      "post": {
+        "summary": "Mark an own notification as read",
+        "responses": {
+          "204": {
+            "description": "Saved"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Current scope denied"
+          },
+          "404": {
+            "description": "Notification not found"
+          },
+          "409": {
+            "description": "Delivery cannot be retried"
+          },
+          "429": {
+            "description": "Connection limit"
+          },
+          "503": {
+            "description": "Dependency temporarily unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ]
+      }
+    },
+    "/notifications/{id}/retry-email": {
+      "post": {
+        "summary": "Organization HR retries a failed optional mail delivery",
+        "responses": {
+          "204": {
+            "description": "Saved"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Current scope denied"
+          },
+          "404": {
+            "description": "Notification not found"
+          },
+          "409": {
+            "description": "Delivery cannot be retried"
+          },
+          "429": {
+            "description": "Connection limit"
+          },
+          "503": {
+            "description": "Dependency temporarily unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "Notification": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "plans",
+              "plan_status",
+              "deadlines",
+              "review",
+              "assessments",
+              "checkpoints"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "plan_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "read_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "mail_status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "processing",
+              "delivered",
+              "failed"
+            ],
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "category",
+          "kind",
+          "title",
+          "plan_id",
+          "created_at",
+          "read_at",
+          "mail_status"
+        ]
+      },
+      "Preference": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "plans",
+              "plan_status",
+              "deadlines",
+              "review",
+              "assessments",
+              "checkpoints"
+            ]
+          },
+          "in_app": {
+            "type": "boolean"
+          },
+          "email": {
+            "type": "boolean"
+          },
+          "mandatory_in_app": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "category",
+          "in_app",
+          "email"
+        ]
+      },
+      "Inbox": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Notification"
+            }
+          },
+          "unread": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "cursor": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "items",
+          "unread",
+          "cursor"
+        ]
+      }
+    }
+  }
+}

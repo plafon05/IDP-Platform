@@ -10,6 +10,7 @@ import { TestLibrary } from '../talent/Testing';
 import { LearningAdmin } from '../talent/Learning';
 import { TalentCatalog } from '../talent/Catalog';
 import { Development } from '../development/Development';
+import { NotificationInbox } from '../notifications/Inbox';
 import { PersonTalent } from '../talent/Profile';
 import { catalogKey, catalogPath, type Catalog } from '../talent/api';
 
@@ -52,6 +53,18 @@ async function api<T>(path: string, body?: unknown, method = body === undefined 
     throw new Error((messages[error.code as string] || 'Не удалось выполнить операцию') + ' · ' + String(error.correlation_id || ''));
   }
   return response.status === 204 || response.status === 202 ? undefined as T : (response.headers.get("Content-Type")?.startsWith("application/octet-stream") ? await response.blob() : await response.json()) as T;
+}
+async function openNotificationStream(after: number, signal: AbortSignal): Promise<Response> {
+  const request=()=>fetch('/api/v1/notifications/stream',{
+    credentials:'same-origin',signal,
+    headers:{Accept:'text/event-stream','Last-Event-ID':String(after),...(accessToken?{Authorization:'Bearer '+accessToken}:{})},
+  });
+  const first=await request();
+  if(first.status!==401 || authMode!=='LOCAL')return first;
+  await first.body?.cancel();
+  if(signal.aborted)throw new DOMException('Aborted','AbortError');
+  await api<Identity>('/me');
+  return request();
 }
 function Failure({ error }: { error: unknown }) { return error ? <Alert type="error" showIcon message={error instanceof Error ? error.message : 'Ошибка загрузки'} /> : null; }
 const fieldRules = [{ required: true, message: 'Обязательное поле' }];
@@ -176,6 +189,7 @@ function CorporateLogin({ config, error }: { config: Extract<AuthConfig, { mode:
 
 function Workspace({ config }: { config: AuthConfig }) {
   const [page, setPage] = useState('profile');
+  const [noticePlan,setNoticePlan]=useState<string>();
   const [talentEmployee, setTalentEmployee] = useState<{ id: string; name: string }>();
   const session = useQuery({ queryKey: ['session'], queryFn: async () => {
     if (config.mode === 'OIDC') {
@@ -197,7 +211,7 @@ function Workspace({ config }: { config: AuthConfig }) {
   const user = session.data;
   const integrations = user.roles.includes('hr_admin') && user.hr_department_id === null;
   return <Layout style={{ minHeight: '100vh' }}><Layout.Header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#fff' }}>
-    <Typography.Title level={4} style={{ margin: 0 }}>IDP Platform</Typography.Title><Space><span>{user.full_name}</span><Button onClick={() => void logout()}>Выйти</Button></Space>
+    <Typography.Title level={4} style={{ margin: 0 }}>IDP Platform</Typography.Title><Space><span>{user.full_name}</span><NotificationInbox employee={user.employee_id} admin={integrations} request={api} openStream={openNotificationStream} openPlan={id=>{setNoticePlan(id);setPage("notice-plan");}}/><Button onClick={() => void logout()}>Выйти</Button></Space>
   </Layout.Header><Layout.Content style={{ maxWidth: 1100, width: '100%', margin: '24px auto', padding: 16 }}>
     <Space wrap style={{ marginBottom: 20 }}><Button onClick={() => setPage('profile')}>Мой профиль</Button>
       <Button onClick={() => setPage("development")}>ИПР</Button>
@@ -210,6 +224,7 @@ function Workspace({ config }: { config: AuthConfig }) {
       {user.roles.includes('hr_admin') && <><Button onClick={() => setPage('departments')}>Оргструктура</Button><Button onClick={() => setPage('positions')}>Кадровые должности</Button></>}
       {integrations && <Button onClick={() => setPage('integrations')}>Интеграции</Button>}</Space>
     {page === 'development' && <Development key="idp" request={api} user={user} />}
+    {page === 'notice-plan' && noticePlan && <Development key={noticePlan} request={api} user={user} initialPlan={noticePlan}/>}
     {page === 'adaptation' && <Development key="adaptation" request={api} user={user} initialTab={integrations?'adaptation-templates':'adaptation'}/>}
     {page === 'tests' && (integrations || user.roles.includes('manager')) && <TestLibrary request={api} actor={user.employee_id} manager={user.roles.includes('manager')} admin={integrations} />}
     {page === 'learning' && integrations && <LearningAdmin request={api} />}

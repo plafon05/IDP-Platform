@@ -1,0 +1,49 @@
+openapi: 3.0.3
+info:
+  title: Employee API for Notification
+  version: 1.0.0
+security:
+  - NotificationEmployeeToken: []
+paths:
+  /internal/v1/notification/scope:
+    post:
+      summary: Revalidate the signed Gateway assertion and current Employee session
+      parameters:
+        - {name: X-Actor-Assertion, in: header, required: true, schema: {type: string}}
+        - {name: X-Request-ID, in: header, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Current identity and notification administration scope
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [employee_id, catalog_admin]
+                properties:
+                  employee_id: {type: string, format: uuid}
+                  catalog_admin: {type: boolean}
+        '401': {description: Invalid credentials or inactive session}
+        '503': {description: Identity unavailable}
+  /internal/v1/notification/recipient/{employee}:
+    get:
+      summary: Look up a current recipient and confirmed contact for delivery
+      parameters:
+        - {name: employee, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Current recipient status, confirmed email and active manager when available
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [active]
+                properties:
+                  active: {type: boolean}
+                  email: {type: string, format: email, nullable: true}
+                  manager_id: {type: string, format: uuid, nullable: true}
+        '400': {description: Invalid employee ID}
+        '401': {description: Service credentials required}
+        '503': {description: Recipient lookup unavailable}
+components:
+  securitySchemes:
+    NotificationEmployeeToken: {type: apiKey, in: header, name: X-Service-Token}

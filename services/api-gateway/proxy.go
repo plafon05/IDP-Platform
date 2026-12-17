@@ -61,6 +61,7 @@ func employeeProxy(key *rsa.PrivateKey) (http.Handler, error) {
 	notificationTarget, _ := url.Parse("http://notification:8080")
 	notificationProxy := httputil.NewSingleHostReverseProxy(notificationTarget)
 	notificationProxy.ModifyResponse = preserveCorrelation
+	notificationProxy.FlushInterval = -1
 	notificationProxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) { gatewayError(w, r, 503, "UNAVAILABLE") }
 	proxy.ModifyResponse = preserveCorrelation
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) { gatewayError(w, r, 503, "UNAVAILABLE") }
@@ -169,7 +170,7 @@ func employeeProxy(key *rsa.PrivateKey) (http.Handler, error) {
 			if strings.HasPrefix(r.URL.Path, "/api/v1/development/") {
 				audience = "development-plan"
 			}
-			if r.URL.Path == "/api/v1/notifications/checkpoints" {
+			if r.URL.Path == "/api/v1/notifications" || strings.HasPrefix(r.URL.Path, "/api/v1/notifications/") {
 				audience = "notification"
 			}
 			claims := jwt.MapClaims{"iss": "idp-gateway", "aud": audience, "sub": actor["account_id"], "sid": actor["session_id"], "employee_id": actor["employee_id"], "auth_revision": actor["auth_revision"], "roles": actor["roles"], "hr_department_id": actor["hr_department_id"], "request_id": r.Header.Get("X-Request-ID"), "iat": time.Now().Unix(), "exp": time.Now().Add(30 * time.Second).Unix()}
@@ -195,7 +196,7 @@ func employeeProxy(key *rsa.PrivateKey) (http.Handler, error) {
 			talentProxy.ServeHTTP(w, r)
 			return
 		}
-		if r.URL.Path == "/api/v1/notifications/checkpoints" {
+		if r.URL.Path == "/api/v1/notifications" || strings.HasPrefix(r.URL.Path, "/api/v1/notifications/") {
 			notificationProxy.ServeHTTP(w, r)
 			return
 		}

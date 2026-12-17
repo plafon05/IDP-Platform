@@ -74,10 +74,19 @@ func main() {
 	mail := &kafkaconsumer.Stream{Store: store, Policy: policy, Apply: applyMail,
 		Reader: kafka.ReaderConfig{Brokers: brokers, Dialer: dialer, Topic: kafkaconsumer.MailTopic, GroupID: "notification-auth-mail-v1",
 			StartOffset: kafka.FirstOffset, MaxBytes: 1e6, MaxWait: time.Second}}
-	points := &kafkaconsumer.Stream{Store: store, Policy: policy, Apply: applyCheckpoint,
+	points := &kafkaconsumer.Stream{Store: store, Policy: policy, Apply: applyNotice,
 		Reader: kafka.ReaderConfig{Brokers: brokers, Dialer: dialer, Topic: "development.events.v1", GroupID: "notification-checkpoints-v1",
 			StartOffset: kafka.FirstOffset, MaxBytes: 1e6, MaxWait: time.Second}}
+	talent := &kafkaconsumer.Stream{Store: store, Policy: policy, Apply: applyNotice,
+		Reader: kafka.ReaderConfig{Brokers: brokers, Dialer: dialer, Topic: "talent.events.v1", GroupID: "notification-talent-v1", StartOffset: kafka.LastOffset, MaxBytes: 1e6, MaxWait: time.Second}}
+	deliveryConfig, err := loadDeliveryPolicy()
+	if err != nil {
+		logger.Error("invalid SMTP retry configuration")
+		os.Exit(1)
+	}
+	inboxAPI := &inbox{db: pool, key: key, signals: make(map[string]*inboxSignal), slots: make(chan struct{}, 200)}
 	mux := http.NewServeMux()
+	inboxAPI.register(mux)
 	mux.HandleFunc("GET /api/v1/notifications/checkpoints", checkpointNotices(pool, key))
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -87,13 +96,13 @@ func main() {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		state, err := postgres.New(pool).MigrationState(ctx)
-		if err != nil || state.Dirty || state.Version != 4 {
+		if err != nil || state.Dirty || state.Version != 5 {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			json.NewEncoder(w).Encode(map[string]string{"code": "NOT_READY", "message": "Database migration unavailable", "correlation_id": r.Header.Get("X-Request-ID")})
 			return
 		}
-		if !mail.Ready(ctx) || !points.Ready(ctx) {
+		if !mail.Ready(ctx) || !points.Ready(ctx) || !talent.Ready(ctx) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			json.NewEncoder(w).Encode(map[string]string{"code": "KAFKA_CONSUMER_UNAVAILABLE", "message": "Kafka consumption unavailable or awaiting quarantine resolution", "correlation_id": r.Header.Get("X-Request-ID")})
@@ -111,10 +120,12 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	var workers sync.WaitGroup
-	workers.Add(3)
+	workers.Add(5)
+	go func() { defer workers.Done(); inboxAPI.listen(ctx) }()
+	go func() { defer workers.Done(); talent.Run(ctx) }()
 	go func() { defer workers.Done(); points.Run(ctx) }()
 	go func() { defer workers.Done(); mail.Run(ctx) }()
-	go func() { defer workers.Done(); delivery(ctx, pool) }()
+	go func() { defer workers.Done(); delivery(ctx, pool, deliveryConfig) }()
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

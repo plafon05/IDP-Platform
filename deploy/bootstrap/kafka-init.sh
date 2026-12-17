@@ -36,3 +36,4 @@ kafka acls --add --allow-principal User:talent --operation Read --topic developm
 kafka acls --add --allow-principal User:development --operation Read --topic talent.events.v1 --group development-talent-v1
 kafka acls --add --allow-principal User:notification --operation Read --topic development.events.v1 --group notification-checkpoints-v1
 kafka acls --add --allow-principal User:development --operation Read --topic employee.events.v1 --group development-adaptation-v1
+kafka acls --add --allow-principal User:notification --operation Read --topic talent.events.v1 --group notification-talent-v1
