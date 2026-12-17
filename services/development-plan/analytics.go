@@ -39,7 +39,7 @@ func factOf(p plan, recorded time.Time) planFact {
 }
 
 func (a *app) analyticsRevisions(w http.ResponseWriter, r *http.Request) {
-	if !serviceToken(r, "ANALYTICS_SOURCE_TOKEN") {
+	if !serviceToken(r, "ANALYTICS_DEVELOPMENT_TOKEN") {
 		problem(w, r, errAuth)
 		return
 	}

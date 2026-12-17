@@ -47,11 +47,22 @@ func main() {
 		return
 	}
 	policy, err := kafkaconsumer.ConfiguredPolicy()
-	if err != nil || os.Getenv("KAFKA_PASSWORD") == "" || os.Getenv("KAFKA_BROKERS") == "" || os.Getenv("ANALYTICS_SOURCE_TOKEN") == "" {
+	if err != nil || os.Getenv("KAFKA_PASSWORD") == "" || os.Getenv("KAFKA_BROKERS") == "" {
 		logger.Error("invalid Analytics worker configuration")
 		os.Exit(1)
 	}
+	for _, source := range []string{"employee", "talent", "development"} {
+		if os.Getenv(analyticsCredential(source)) == "" {
+			logger.Error("missing Analytics source credential", "source", source)
+			os.Exit(1)
+		}
+	}
 	a := &app{db: pool, client: &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}}
+	a.reports, err = configuredReports()
+	if err != nil {
+		logger.Error("invalid Analytics report configuration")
+		os.Exit(1)
+	}
 	streams := a.streams(store, policy)
 	a.streamReady = func(ctx context.Context) bool {
 		for _, stream := range streams {
@@ -63,6 +74,7 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/analytics/overview", a.readOverview)
+	a.registerReports(mux)
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{"status": "ok", "service": name})
@@ -75,14 +87,20 @@ func main() {
 		if err == nil {
 			err = pool.QueryRow(ctx, "SELECT count(*) FROM analytics_sources WHERE seeded_at IS NOT NULL").Scan(&seeds)
 		}
-		if err != nil || state.Dirty || state.Version != 2 || seeds != 3 || !a.streamReady(ctx) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			json.NewEncoder(w).Encode(map[string]string{"code": "NOT_READY", "message": "Database migration unavailable", "correlation_id": r.Header.Get("X-Request-ID")})
+		var code, message string
+		switch {
+		case err != nil || state.Dirty || state.Version != 3:
+			code, message = "NOT_READY", "Database or migration unavailable"
+		case seeds != 3:
+			code, message = "INITIAL_SYNC_PENDING", "Source history is being initialized"
+		case !a.streamReady(ctx):
+			code, message = "KAFKA_CONSUMER_UNAVAILABLE", "Kafka consumption unavailable or awaiting quarantine resolution"
+		}
+		if code != "" {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": code, "message": message, "correlation_id": r.Header.Get("X-Request-ID")})
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]string{"status": "ok", "service": name})
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "service": name})
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -93,6 +111,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	var running sync.WaitGroup
+	running.Add(1)
+	go func() { defer running.Done(); a.reportWorkers(ctx) }()
 	for _, stream := range streams {
 		running.Add(1)
 		go func() { defer running.Done(); stream.Run(ctx) }()
@@ -101,7 +121,9 @@ func main() {
 		running.Add(1)
 		go func() { defer running.Done(); a.seed(ctx, source) }()
 	}
+	stoppedHTTP := make(chan struct{})
 	go func() {
+		defer close(stoppedHTTP)
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -116,6 +138,7 @@ func main() {
 	}
 	stop()
 	running.Wait()
+	<-stoppedHTTP
 }
 
 // correlation creates a server-owned request identifier for every response.

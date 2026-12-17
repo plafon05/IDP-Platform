@@ -24,6 +24,7 @@ type app struct {
 	db          *pgxpool.Pool
 	client      *http.Client
 	streamReady func(context.Context) bool
+	reports     *reportStore
 }
 
 type employeeLabel struct {
@@ -54,7 +55,7 @@ func (a *app) scope(ctx context.Context, r *http.Request, account string) (acces
 	if err != nil {
 		return identity, err
 	}
-	req.Header.Set("X-Service-Token", os.Getenv("ANALYTICS_SOURCE_TOKEN"))
+	req.Header.Set("X-Service-Token", os.Getenv("ANALYTICS_EMPLOYEE_TOKEN"))
 	if account == "" {
 		req.Header.Set("X-Actor-Assertion", r.Header.Get("X-Actor-Assertion"))
 		req.Header.Set("X-Request-ID", r.Header.Get("X-Request-ID"))

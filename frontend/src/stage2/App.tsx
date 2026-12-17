@@ -1,3 +1,4 @@
+import { Analytics } from '../analytics/Analytics';
 import { Reserve } from '../talent/Reserve';
 import { useState } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useMutation } from '@tanstack/react-query';
@@ -53,7 +54,10 @@ async function api<T>(path: string, body?: unknown, method = body === undefined 
     };
     throw new Error((messages[error.code as string] || 'Не удалось выполнить операцию') + ' · ' + String(error.correlation_id || ''));
   }
-  return response.status === 204 || response.status === 202 ? undefined as T : (response.headers.get("Content-Type")?.startsWith("application/octet-stream") ? await response.blob() : await response.json()) as T;
+  if (response.status === 204 || response.status === 202 && !path.startsWith('/analytics/')) return undefined as T;
+  const type = response.headers.get('Content-Type') ?? '';
+  return (type.startsWith('application/octet-stream') || path.startsWith('/analytics/reports/') && path.endsWith('/file')
+    ? await response.blob() : await response.json()) as T;
 }
 async function openNotificationStream(after: number, signal: AbortSignal): Promise<Response> {
   const request=()=>fetch('/api/v1/notifications/stream',{
@@ -225,7 +229,11 @@ function Workspace({ config }: { config: AuthConfig }) {
       {user.roles.includes('hr_admin') && <><Button onClick={() => setPage('departments')}>Оргструктура</Button><Button onClick={() => setPage('positions')}>Кадровые должности</Button></>}
       {(user.roles.includes('manager') || user.roles.includes('hr_admin')) &&
         <Button onClick={() => setPage('reserve')}>Кадровый резерв</Button>}
+      {(user.roles.includes('hr_admin') || user.roles.includes('manager')) &&
+        <Button onClick={()=>setPage('analytics')}>Аналитика</Button>}
       {integrations && <Button onClick={() => setPage('integrations')}>Интеграции</Button>}</Space>
+    {page === 'analytics' && (user.roles.includes('hr_admin') || user.roles.includes('manager')) &&
+      <Analytics request={api} openPlan={id=>{setNoticePlan(id);setPage('notice-plan');}}/>}
     {page === 'reserve' && (user.roles.includes('manager') || user.roles.includes('hr_admin')) && <Reserve request={api} canConfigure={integrations}/> }
     {page === 'development' && <Development key="idp" request={api} user={user} />}
     {page === 'notice-plan' && noticePlan && <Development key={noticePlan} request={api} user={user} initialPlan={noticePlan}/>}

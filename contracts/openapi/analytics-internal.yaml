@@ -52,4 +52,4 @@ paths:
         '503': {description: Service unavailable}
 components:
   securitySchemes:
-    analyticsSource: {type: apiKey, in: header, name: X-Service-Token}
+    analyticsSource: {type: apiKey, in: header, name: X-Service-Token, description: Separate Analytics credential for each owner service}

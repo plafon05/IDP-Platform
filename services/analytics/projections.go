@@ -225,12 +225,19 @@ func (a *app) applyEvent(ctx context.Context, tx pgx.Tx, message kafka.Message) 
 	return err
 }
 
+func analyticsCredential(host string) string {
+	if host == "development-plan" {
+		host = "development"
+	}
+	return "ANALYTICS_" + strings.ToUpper(host) + "_TOKEN"
+}
+
 func (a *app) sourceRequest(ctx context.Context, host, path string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+host+":8080"+path, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("X-Service-Token", os.Getenv("ANALYTICS_SOURCE_TOKEN"))
+	req.Header.Set("X-Service-Token", os.Getenv(analyticsCredential(host)))
 	return a.client.Do(req)
 }
 

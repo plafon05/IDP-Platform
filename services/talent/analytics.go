@@ -6,7 +6,7 @@ import (
 )
 
 func (a *app) analyticsEvents(w http.ResponseWriter, r *http.Request) {
-	if !serviceToken(r, "ANALYTICS_SOURCE_TOKEN") {
+	if !serviceToken(r, "ANALYTICS_TALENT_TOKEN") {
 		problem(w, r, errAuth)
 		return
 	}

@@ -13,7 +13,7 @@ import (
 )
 
 func analyticsService(r *http.Request) bool {
-	key := os.Getenv("ANALYTICS_SOURCE_TOKEN")
+	key := os.Getenv("ANALYTICS_EMPLOYEE_TOKEN")
 	return key != "" && subtle.ConstantTimeCompare([]byte(key), []byte(r.Header.Get("X-Service-Token"))) == 1
 }
 
