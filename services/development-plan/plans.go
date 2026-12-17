@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"idp-platform/development-plan/internal/domain"
@@ -103,12 +104,16 @@ func (a *app) record(ctx context.Context, tx pgx.Tx, r *http.Request, p *plan, c
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, "INSERT INTO plan_revisions(plan_id,revision,actor_id,action,reason,snapshot) VALUES($1,$2,$3,$4,$5,$6)", p.ID, p.Revision, actor, c.Action, c.Reason, snapshot)
+	var recorded time.Time
+	err = tx.QueryRow(ctx, "INSERT INTO plan_revisions(plan_id,revision,actor_id,action,reason,snapshot) VALUES($1,$2,$3,$4,$5,$6) RETURNING occurred_at", p.ID, p.Revision, actor, c.Action, c.Reason, snapshot).Scan(&recorded)
 	if err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, "INSERT INTO plan_commands(plan_id,command_id,fingerprint,response) VALUES($1,$2,$3,$4)", p.ID, c.ID, fingerprint, snapshot)
 	if err != nil {
+		return err
+	}
+	if err = enqueue(ctx, tx, r, "development.plan_fact.v1", p.ID, p.Revision, factOf(*p, recorded)); err != nil {
 		return err
 	}
 	payload := map[string]any{"plan_id": p.ID, "employee_id": p.Employee, "status": p.Status, "progress": p.Progress, "revision": p.Revision, "action": c.Action}

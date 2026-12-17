@@ -26,7 +26,7 @@ func main() {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		client := &http.Client{Timeout: 2 * time.Second}
-		for _, service := range []string{"employee", "talent", "development-plan", "notification", "analytics"} {
+		for _, service := range []string{"employee", "talent", "development-plan", "notification"} {
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://%s:8080/health/ready", service), nil)
 			if err != nil {
 				notReady(w, r)

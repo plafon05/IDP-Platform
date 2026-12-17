@@ -12,6 +12,7 @@ import (
 func (a *app) register(mux *http.ServeMux) {
 	const api = "/api/v1/development"
 	a.registerAdaptation(mux, api)
+	mux.HandleFunc("GET /internal/v1/analytics/revisions", a.analyticsRevisions)
 	mux.HandleFunc("GET /internal/v1/development/progress-snapshot", a.progressSnapshot)
 	mux.HandleFunc("GET /internal/v1/reminders/{id}/valid", a.currentReminder)
 	mux.HandleFunc("GET "+api+"/programs", a.protected(false, a.programs))

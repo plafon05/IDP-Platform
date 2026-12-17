@@ -63,6 +63,10 @@ func employeeProxy(key *rsa.PrivateKey) (http.Handler, error) {
 	notificationProxy.ModifyResponse = preserveCorrelation
 	notificationProxy.FlushInterval = -1
 	notificationProxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) { gatewayError(w, r, 503, "UNAVAILABLE") }
+	analyticsTarget, _ := url.Parse("http://analytics:8080")
+	analyticsProxy := httputil.NewSingleHostReverseProxy(analyticsTarget)
+	analyticsProxy.ModifyResponse = preserveCorrelation
+	analyticsProxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, _ error) { gatewayError(w, r, 503, "UNAVAILABLE") }
 	proxy.ModifyResponse = preserveCorrelation
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) { gatewayError(w, r, 503, "UNAVAILABLE") }
 	client := &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
@@ -173,6 +177,9 @@ func employeeProxy(key *rsa.PrivateKey) (http.Handler, error) {
 			if r.URL.Path == "/api/v1/notifications" || strings.HasPrefix(r.URL.Path, "/api/v1/notifications/") {
 				audience = "notification"
 			}
+			if strings.HasPrefix(r.URL.Path, "/api/v1/analytics/") {
+				audience = "analytics"
+			}
 			claims := jwt.MapClaims{"iss": "idp-gateway", "aud": audience, "sub": actor["account_id"], "sid": actor["session_id"], "employee_id": actor["employee_id"], "auth_revision": actor["auth_revision"], "roles": actor["roles"], "hr_department_id": actor["hr_department_id"], "request_id": r.Header.Get("X-Request-ID"), "iat": time.Now().Unix(), "exp": time.Now().Add(30 * time.Second).Unix()}
 			if oidc != nil {
 				claims["external_issuer"] = oidc.issuer
@@ -198,6 +205,10 @@ func employeeProxy(key *rsa.PrivateKey) (http.Handler, error) {
 		}
 		if r.URL.Path == "/api/v1/notifications" || strings.HasPrefix(r.URL.Path, "/api/v1/notifications/") {
 			notificationProxy.ServeHTTP(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/v1/analytics/") {
+			analyticsProxy.ServeHTTP(w, r)
 			return
 		}
 		proxy.ServeHTTP(w, r)

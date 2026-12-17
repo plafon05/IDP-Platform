@@ -37,3 +37,6 @@ kafka acls --add --allow-principal User:development --operation Read --topic tal
 kafka acls --add --allow-principal User:notification --operation Read --topic development.events.v1 --group notification-checkpoints-v1
 kafka acls --add --allow-principal User:development --operation Read --topic employee.events.v1 --group development-adaptation-v1
 kafka acls --add --allow-principal User:notification --operation Read --topic talent.events.v1 --group notification-talent-v1
+for source in employee talent development; do
+  kafka acls --add --allow-principal User:analytics --operation Read --topic "$source.events.v1" --group "analytics-$source-v1"
+done

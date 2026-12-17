@@ -1,9 +1,10 @@
 FROM golang:1.24-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
-RUN go mod download
+COPY --from=kafka-consumer . /kafkaconsumer
+RUN go mod edit -replace=idp-platform/kafkaconsumer=/kafkaconsumer && go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -o /server .
+RUN go mod edit -replace=idp-platform/kafkaconsumer=/kafkaconsumer && CGO_ENABLED=0 go build -o /server .
 FROM scratch
 COPY --from=build /server /server
 USER 10001:10001

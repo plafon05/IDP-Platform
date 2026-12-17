@@ -819,6 +819,100 @@
           ]
         }
       }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "development.plan_fact.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "recorded_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "adaptation": {
+              "type": "boolean"
+            },
+            "status": {
+              "enum": [
+                "draft",
+                "active",
+                "completed",
+                "cancelled"
+              ]
+            },
+            "stages": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "due_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "tasks": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "weight": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "due_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "weight",
+                        "status",
+                        "due_at"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "due_at",
+                  "tasks"
+                ]
+              }
+            }
+          },
+          "required": [
+            "employee_id",
+            "recorded_at",
+            "adaptation",
+            "status",
+            "stages"
+          ]
+        }
+      }
     }
   ]
 }

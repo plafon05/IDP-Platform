@@ -1,0 +1,55 @@
+openapi: 3.0.3
+info:
+  title: Protected Analytics source contracts
+  version: 1.0.0
+security:
+  - analyticsSource: []
+paths:
+  /internal/v1/analytics/scope:
+    servers:
+      - url: http://employee:8080
+    get:
+      summary: Resolve current organization scope for a manager or HR
+      description: A user request forwards the signed analytics audience assertion. A report worker passes the immutable job owner account ID.
+      parameters:
+        - {name: X-Actor-Assertion, in: header, schema: {type: string}}
+        - {name: X-Request-ID, in: header, schema: {type: string, format: uuid}}
+        - {name: account, in: query, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Authorized current employee identifiers and display labels
+        '401': {description: Unauthenticated}
+        '403': {description: Insufficient scope}
+        '503': {description: Service unavailable}
+  /internal/v1/analytics/events:
+    servers:
+      - url: http://employee:8080
+      - url: http://talent:8080
+    get:
+      summary: Read up to 100 retained owner events in ascending event ID order
+      description: Only analytical event types are returned. Employee auth-mail is excluded.
+      parameters:
+        - {name: after, in: query, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Event ID, type, aggregate ID and version, schema version, occurrence time and payload
+        '400': {description: Invalid cursor}
+        '401': {description: Service token required}
+        '503': {description: Service unavailable}
+  /internal/v1/analytics/revisions:
+    servers:
+      - url: http://development-plan:8080
+    get:
+      summary: Read up to 100 immutable plan revisions without task content or results
+      parameters:
+        - {name: after, in: query, schema: {type: string, format: uuid}}
+        - {name: revision, in: query, schema: {type: integer, format: int64, minimum: 1}}
+      responses:
+        '200':
+          description: Plan aggregate ID, revision, occurrence time and payload with the shape of development.plan_fact.v1
+        '400': {description: Invalid cursor}
+        '401': {description: Service token required}
+        '503': {description: Service unavailable}
+components:
+  securitySchemes:
+    analyticsSource: {type: apiKey, in: header, name: X-Service-Token}

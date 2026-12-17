@@ -223,6 +223,7 @@ func (a *app) register(mux *http.ServeMux) {
 	const api = "/api/v1/talent/"
 	a.registerTesting(mux, api)
 	a.registerReserve(mux, api)
+	mux.HandleFunc("GET /internal/v1/analytics/events", a.analyticsEvents)
 	mux.HandleFunc("GET "+api+"people/{employee}/recommendations", a.protected(false, a.recommendations))
 	mux.HandleFunc("GET "+api+"people/{employee}/learning-results", a.protected(false, a.personLearning))
 	mux.HandleFunc("GET "+api+"learning/courses", a.protected(false, a.learningCatalog))

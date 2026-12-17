@@ -1,0 +1,1 @@
+DROP TABLE analytics_sources,analytics_facts,kafka_quarantine,kafka_consumer_progress;

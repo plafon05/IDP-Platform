@@ -231,6 +231,8 @@ func (a *app) register(mux *http.ServeMux) {
 	a.registerIntegrations(mux)
 	mux.HandleFunc("POST /internal/v1/auth/scope", a.talentScope)
 	mux.HandleFunc("GET /internal/v1/talent/reserve-roster", a.reserveRoster)
+	mux.HandleFunc("GET /internal/v1/analytics/scope", a.analyticsScope)
+	mux.HandleFunc("GET /internal/v1/analytics/events", a.analyticsEvents)
 	mux.HandleFunc("GET /internal/v1/talent/manager-scope/{employee}/{manager}", a.ruleManagerScope)
 	mux.HandleFunc("POST /internal/v1/development/scope", a.developmentScope)
 	mux.HandleFunc("GET /internal/v1/development/targets", a.developmentTargets)

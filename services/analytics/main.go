@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"idp-platform/analytics/internal/infrastructure/postgres"
+	"idp-platform/kafkaconsumer"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -30,7 +32,37 @@ func main() {
 		os.Exit(1)
 	}
 	defer pool.Close()
+	store, err := kafkaconsumer.NewStore(pool, "")
+	if err != nil {
+		logger.Error("invalid Analytics quarantine configuration")
+		os.Exit(1)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "kafka-quarantine" {
+		operation, stop := context.WithTimeout(context.Background(), 15*time.Second)
+		defer stop()
+		if err = store.Operator(operation, os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			logger.Error(err.Error())
+			os.Exit(1)
+		}
+		return
+	}
+	policy, err := kafkaconsumer.ConfiguredPolicy()
+	if err != nil || os.Getenv("KAFKA_PASSWORD") == "" || os.Getenv("KAFKA_BROKERS") == "" || os.Getenv("ANALYTICS_SOURCE_TOKEN") == "" {
+		logger.Error("invalid Analytics worker configuration")
+		os.Exit(1)
+	}
+	a := &app{db: pool, client: &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}}
+	streams := a.streams(store, policy)
+	a.streamReady = func(ctx context.Context) bool {
+		for _, stream := range streams {
+			if !stream.Ready(ctx) {
+				return false
+			}
+		}
+		return true
+	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/analytics/overview", a.readOverview)
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{"status": "ok", "service": name})
@@ -39,7 +71,11 @@ func main() {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		state, err := postgres.New(pool).MigrationState(ctx)
-		if err != nil || state.Dirty || state.Version != 1 {
+		var seeds int
+		if err == nil {
+			err = pool.QueryRow(ctx, "SELECT count(*) FROM analytics_sources WHERE seeded_at IS NOT NULL").Scan(&seeds)
+		}
+		if err != nil || state.Dirty || state.Version != 2 || seeds != 3 || !a.streamReady(ctx) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			json.NewEncoder(w).Encode(map[string]string{"code": "NOT_READY", "message": "Database migration unavailable", "correlation_id": r.Header.Get("X-Request-ID")})
@@ -53,9 +89,18 @@ func main() {
 		w.WriteHeader(http.StatusNotFound)
 		json.NewEncoder(w).Encode(map[string]string{"code": "NOT_FOUND", "message": "Resource not found", "correlation_id": r.Header.Get("X-Request-ID")})
 	})
-	server := &http.Server{Addr: ":8080", Handler: correlation(mux), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
+	server := &http.Server{Addr: ":8080", Handler: correlation(mux), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 60 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+	var running sync.WaitGroup
+	for _, stream := range streams {
+		running.Add(1)
+		go func() { defer running.Done(); stream.Run(ctx) }()
+	}
+	for _, source := range []string{"employee", "talent", "development"} {
+		running.Add(1)
+		go func() { defer running.Done(); a.seed(ctx, source) }()
+	}
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -69,6 +114,8 @@ func main() {
 		logger.Error("server failed", "error", err)
 		os.Exit(1)
 	}
+	stop()
+	running.Wait()
 }
 
 // correlation creates a server-owned request identifier for every response.
