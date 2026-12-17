@@ -116,12 +116,59 @@ paths:
         '403': {description: Actor is not the current manager}
         '409': {description: Employee projection is behind}
         '503': {description: Dependency unavailable}
-  /internal/v1/reminders/{id}/valid:
+  /internal/v1/development/hire/{employee}:
+    servers:
+      - url: http://employee:8080
     get:
-      summary: Validate an emitted reminder before creating a notification or sending mail
+      summary: Read the current hire and organization for adaptation assignment
+      security:
+        - serviceToken: []
+      parameters:
+        - {name: employee, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Current hire context with nullable organizational references
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [employee_id, hire_id, position_id, department_id, manager_id, active]
+                properties:
+                  employee_id: {type: string, format: uuid}
+                  hire_id: {type: string, format: uuid}
+                  position_id: {type: string, format: uuid, nullable: true}
+                  department_id: {type: string, format: uuid, nullable: true}
+                  manager_id: {type: string, format: uuid, nullable: true}
+                  active: {type: boolean}
+        '400': {description: Invalid employee ID}
+        '401': {description: Service credentials required}
+        '404': {description: Employee not found}
+        '503': {description: Employee unavailable}
+  /internal/v1/development/adaptation-target:
+    servers:
+      - url: http://employee:8080
+    get:
+      summary: Validate an adaptation template position and optional department
+      security:
+        - serviceToken: []
+      parameters:
+        - {name: position_id, in: query, required: true, schema: {type: string, format: uuid}}
+        - {name: department_id, in: query, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: The referenced records exist}
+        '400': {description: Invalid position or department ID}
+        '401': {description: Service credentials required}
+        '404': {description: Position or department not found}
+        '503': {description: Employee unavailable}
+  /internal/v1/reminders/{id}/valid:
+    servers:
+      - url: http://development-plan:8080
+    get:
+      security:
+        - serviceToken: []
+      summary: Validate an emitted reminder using the Notification-to-Development service token
       parameters:
         - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
-        - {name: X-Service-Token, in: header, required: true, schema: {type: string}, description: Notification-to-Development token}
       responses:
         '200':
           description: Current reminder validity
