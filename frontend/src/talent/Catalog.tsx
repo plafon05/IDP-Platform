@@ -186,12 +186,12 @@ function Transitions({ catalog, request }: { catalog: CatalogData; request: Requ
   </Card>;
 }
 
-export function TalentCatalog({ request }: { request: Request }) {
+export function TalentCatalog({ request, tab = 'competencies' }: { request: Request; tab?: string }) {
   const catalog = useQuery({ queryKey: catalogKey, queryFn: () => request<CatalogData>(catalogPath) });
   if (catalog.isPending) return <Spin tip="Загрузка справочника"><div style={{ minHeight: 80 }} /></Spin>;
   if (catalog.isError) return <TalentError error={catalog.error} />;
   const props = { catalog: catalog.data, request };
-  return <Tabs items={[
+  return <Tabs defaultActiveKey={tab} items={[
     { key: 'competencies', label: 'Компетенции', children: <Space direction="vertical" style={{ width: '100%' }}>
       <Collapse items={[{ key: 'groups', label: 'Группы компетенций', children: <Groups {...props} /> }]} />
       <Competencies {...props} />

@@ -8,7 +8,7 @@ async function signIn(page,origin,user) {
   await page.getByLabel('Электронная почта',{exact:true}).fill(user.email);
   await page.getByLabel('Пароль').fill(user.password);
   await page.getByRole('button',{name:'Войти',exact:true}).click();
-  await page.getByRole('button',{name:'Моё развитие',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Компетенции',exact:true}).waitFor();
 }
 
 async function run() {
@@ -36,10 +36,10 @@ async function run() {
     const staff=await browser.newPage();
     await signIn(staff,data.origin,data.employee);
     assert.equal(await staff.getByRole('button',{name:'Библиотека тестов'}).count(),0);
-    await staff.getByRole('button',{name:'Моё развитие',exact:true}).click();
+    await staff.getByRole('button',{name:'Компетенции',exact:true}).click();
     await staff.getByText('Назначенные тесты',{exact:true}).waitFor();
     await staff.getByText('Рекомендации по развитию',{exact:true}).waitFor();
-    await staff.getByRole('button',{name:'ИПР',exact:true}).click();
+    await staff.getByRole('button',{name:'Мой ИПР',exact:true}).click();
     await staff.getByRole('button',{name:'Уведомления о контрольных точках'}).click();
     const notices=staff.getByRole('dialog',{name:'Уведомления о контрольных точках'});
     await notices.getByRole('button',{name:'Открыть план',exact:true}).first().click();

@@ -8,8 +8,8 @@ import { oidcClient, type AuthConfig } from './oidc';
 import { Integrations } from './Integrations';
 import { Departments, Positions } from './Organization';
 import { positionLabel, type Department, type Position } from './organizationTypes';
-import { TestLibrary } from '../talent/Testing';
-import { LearningAdmin } from '../talent/Learning';
+import { PersonTests, TestLibrary } from '../talent/Testing';
+import { LearningAdmin, PersonLearning } from '../talent/Learning';
 import { TalentCatalog } from '../talent/Catalog';
 import { Development } from '../development/Development';
 import { NotificationInbox } from '../notifications/Inbox';
@@ -122,7 +122,9 @@ function Profile({ user, onLogout, corporate }: { user: Identity; onLogout: () =
     </Form></Card></>}
   </Space>;
 }
-function Directory({ user, corporate, openTalent }: { user: Identity; corporate: boolean; openTalent: (employee: Employee) => void }) {
+function Directory({ user, corporate, openTalent, mode }: {
+  user: Identity; corporate: boolean; openTalent: (employee: Employee) => void; mode: 'employees' | 'team' | 'assessment';
+}) {
   const [form] = Form.useForm<EmployeeInput>();
   const [editing, setEditing] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -130,12 +132,12 @@ function Directory({ user, corporate, openTalent }: { user: Identity; corporate:
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [managerSearch, setManagerSearch] = useState('');
-  const employees = useQuery({ queryKey: ['employees', page, pageSize], queryFn: () => api<{ items: Employee[]; total: number }>('/employees?limit='+pageSize+'&offset='+((page-1)*pageSize)) });
+  const employees = useQuery({ queryKey: ['employees', mode, page, pageSize], queryFn: () => api<{ items: Employee[]; total: number }>('/employees?scope='+(mode==='employees'?'':'team')+'&limit='+pageSize+'&offset='+((page-1)*pageSize)) });
   const managers = useQuery({ queryKey: ['managerOptions', managerSearch], queryFn: () => api<{items: Employee[]}>('/employees?limit=100&q='+encodeURIComponent(managerSearch)) });
   const departments = useQuery({ queryKey: ['departments'], queryFn: () => api<Department[]>('/departments') });
   const save = useMutation({ mutationFn: (values: EmployeeInput) => api('/employees' + (editing ? '/' + editing : ''), values, editing ? 'PUT' : 'POST'),
     onSuccess: async () => { setOpen(false); form.resetFields(); await client.invalidateQueries({ queryKey: ['employees'] }); } });
-  const hr = user.roles.includes('hr_admin');
+  const hr = mode==='employees' && user.roles.includes('hr_admin');
   const positions = useQuery({ queryKey: ['positions'], queryFn: () => api<Position[]>('/positions'), enabled: hr && open });
   const catalog = useQuery({ queryKey: catalogKey, queryFn: () => api<Catalog>(catalogPath), enabled: hr && open });
   async function edit(id: string) {
@@ -144,7 +146,7 @@ function Directory({ user, corporate, openTalent }: { user: Identity; corporate:
       setEditing(id); form.setFieldsValue(result.profile); save.reset(); setOpen(true); setLoadError(null);
     } catch (error) { setLoadError(error); }
   }
-  return <Card title={hr ? 'Сотрудники' : 'Команда'}>
+  return <Card title={mode==='assessment'?'Оценка сотрудников':hr?'Сотрудники':'Команда'}>
     <Failure error={employees.error || departments.error || loadError} />
     {hr && <Button type="primary" onClick={() => { setEditing(null); form.resetFields(); save.reset(); setOpen(!open); }}>Создать сотрудника</Button>}
     {open && <Form form={form} layout="vertical" initialValues={{ roles: ['employee'], active: true, position_id: '' }} onFinish={v => save.mutate(v)}>
@@ -214,38 +216,53 @@ function Workspace({ config }: { config: AuthConfig }) {
   if (!session.data && config.mode === 'OIDC') return <CorporateLogin config={config} error={session.error} />;
   if (!session.data) return <Login onLogin={() => void client.invalidateQueries({ queryKey: ['session'] })} />;
   const user = session.data;
-  const integrations = user.roles.includes('hr_admin') && user.hr_department_id === null;
+  const hr = user.roles.includes('hr_admin');
+  const manager = user.roles.includes('manager');
+  const integrations = hr && user.hr_department_id === null;
+  function openPlan(id: string) {setNoticePlan(id);setPage('notice-plan');}
   return <Layout style={{ minHeight: '100vh' }}><Layout.Header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#fff' }}>
     <Typography.Title level={4} style={{ margin: 0 }}>IDP Platform</Typography.Title><Space><span>{user.full_name}</span><NotificationInbox employee={user.employee_id} admin={integrations} request={api} openStream={openNotificationStream} openPlan={id=>{setNoticePlan(id);setPage("notice-plan");}}/><Button onClick={() => void logout()}>Выйти</Button></Space>
   </Layout.Header><Layout.Content style={{ maxWidth: 1100, width: '100%', margin: '24px auto', padding: 16 }}>
     <Space wrap style={{ marginBottom: 20 }}><Button onClick={() => setPage('profile')}>Мой профиль</Button>
-      <Button onClick={() => setPage("development")}>ИПР</Button>
+      <Button onClick={() => setPage("development")}>Мой ИПР</Button>
+      {manager && <><Button onClick={()=>setPage('team-plans')}>ИПР команды</Button>
+        <Button onClick={()=>setPage('programs')}>Планы развития</Button>
+        <Button onClick={()=>setPage('assessment')}>Оценка</Button></>}
       <Button onClick={()=>setPage("adaptation")}>Адаптация</Button>
       {(integrations || user.roles.includes("manager")) && <Button onClick={() => setPage("tests")}>Библиотека тестов</Button>}
-      {integrations && <Button onClick={() => setPage("learning")}>Обучение LMS</Button>}
-      <Button onClick={() => { setTalentEmployee({ id: user.employee_id, name: user.full_name }); setPage('talent'); }}>Моё развитие</Button>
-      {user.roles.includes('hr_admin') && <Button onClick={() => setPage('talentCatalog')}>Справочники развития</Button>}
-      {(user.roles.includes('hr_admin') || user.roles.includes('manager')) && <Button onClick={() => setPage('employees')}>{user.roles.includes('hr_admin') ? 'Сотрудники' : 'Команда'}</Button>}
+      <Button onClick={()=>setPage('person-learning')}>Обучение</Button>
+      {integrations && <Button onClick={() => setPage("learning")}>Настройки LMS</Button>}
+      <Button onClick={() => { setTalentEmployee({ id: user.employee_id, name: user.full_name }); setPage('talent'); }}>{hr?'Мои компетенции':'Компетенции'}</Button>
+      {hr && <><Button onClick={() => setPage('talentCatalog')}>Компетенции</Button>
+        <Button onClick={()=>setPage('career-catalog')}>Карьерные профили</Button></>}
+      {hr && <Button onClick={()=>setPage('employees')}>Сотрудники</Button>}
+      {manager && <Button onClick={()=>setPage('team')}>Команда</Button>}
+      {(hr || manager) && <Button onClick={()=>setPage('analytics')}>Аналитика</Button>}
       {user.roles.includes('hr_admin') && <><Button onClick={() => setPage('departments')}>Оргструктура</Button><Button onClick={() => setPage('positions')}>Кадровые должности</Button></>}
       {(user.roles.includes('manager') || user.roles.includes('hr_admin')) &&
         <Button onClick={() => setPage('reserve')}>Кадровый резерв</Button>}
-      {(user.roles.includes('hr_admin') || user.roles.includes('manager')) &&
-        <Button onClick={()=>setPage('analytics')}>Аналитика</Button>}
       {integrations && <Button onClick={() => setPage('integrations')}>Интеграции</Button>}</Space>
-    {page === 'analytics' && (user.roles.includes('hr_admin') || user.roles.includes('manager')) &&
-      <Analytics request={api} openPlan={id=>{setNoticePlan(id);setPage('notice-plan');}}/>}
     {page === 'reserve' && (user.roles.includes('manager') || user.roles.includes('hr_admin')) && <Reserve request={api} canConfigure={integrations}/> }
-    {page === 'development' && <Development key="idp" request={api} user={user} />}
+    {page === 'development' && <Development key="idp" request={api} user={user} planScope="self"/>}
+    {page === 'employee-plans' && hr && <Development key="employee-plans" request={api} user={user}/> }
+    {page === 'team-plans' && manager && <Development key="team-plans" request={api} user={user} planScope="team"/>}
+    {page === 'programs' && manager && <Development key="programs" request={api} user={user} initialTab="programs"/>}
+    {page === 'analytics' && (hr || manager) && <Analytics request={api} openPlan={openPlan}/>}
+    {page === 'person-learning' && <Space direction="vertical" style={{width:'100%'}}>
+      <PersonTests request={api} employee={user.employee_id} canSelf={user.roles.includes('employee')} canAssess={false}/>
+      <PersonLearning request={api} employee={user.employee_id}/>
+    </Space>}
     {page === 'notice-plan' && noticePlan && <Development key={noticePlan} request={api} user={user} initialPlan={noticePlan}/>}
     {page === 'adaptation' && <Development key="adaptation" request={api} user={user} initialTab={integrations?'adaptation-templates':'adaptation'}/>}
     {page === 'tests' && (integrations || user.roles.includes('manager')) && <TestLibrary request={api} actor={user.employee_id} manager={user.roles.includes('manager')} admin={integrations} />}
     {page === 'learning' && integrations && <LearningAdmin request={api} />}
     {page === 'profile' && <Profile user={user} corporate={config.mode === 'OIDC'} onLogout={() => void logout()} />}
-    {page === 'employees' && <Directory user={user} corporate={config.mode === 'OIDC'} openTalent={employee => {
+    {(page==='employees'||page==='team'||page==='assessment') && <Directory key={page} mode={page} user={user} corporate={config.mode === 'OIDC'} openTalent={employee => {
       setTalentEmployee({ id: employee.id, name: employee.full_name }); setPage('talent');
     }} />}{page === 'departments' && <Departments request={api} canManage={integrations} />}{page === 'positions' && <Positions request={api} canManage={integrations} />}
     {page === 'integrations' && integrations && <Integrations request={api} />}
-    {page === 'talentCatalog' && <TalentCatalog request={api} />}
+    {page === 'talentCatalog' && hr && <TalentCatalog key="competencies" request={api}/>}
+    {page === 'career-catalog' && hr && <TalentCatalog key="profiles" tab="profiles" request={api}/>}
     {page === 'talent' && talentEmployee && <PersonTalent key={talentEmployee.id} request={api} employee={talentEmployee.id} name={talentEmployee.name} openPlan={id=>{setNoticePlan(id);setPage("notice-plan");}} />}
   </Layout.Content></Layout>;
 }

@@ -972,6 +972,19 @@
           {
             "bearerAuth": []
           }
+        ],
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "team"
+              ]
+            },
+            "description": "Restrict the list to current direct reports of a manager."
+          }
         ]
       },
       "post": {

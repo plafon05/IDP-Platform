@@ -534,6 +534,18 @@
               ],
               "default": "idp"
             }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "self",
+                "team"
+              ]
+            },
+            "description": "Restrict the existing authorized plan scope to the actor or other employees."
           }
         ]
       },

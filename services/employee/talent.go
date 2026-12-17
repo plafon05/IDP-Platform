@@ -215,7 +215,24 @@ func (a *app) developmentTargets(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 401, "UNAUTHORIZED")
 		return
 	}
-	rows, err := a.db.Query(r.Context(), `SELECT id::text FROM employees WHERE id=$1 OR ($2 AND manager_id=$1) OR ($3 AND ($4::uuid IS NULL OR department_id=$4))`, i.EmployeeID, has(i, "manager"), has(i, "hr_admin"), i.HRDepartment)
+	scope := r.URL.Query().Get("scope")
+	manager, hr := has(i, "manager"), has(i, "hr_admin")
+	switch scope {
+	case "":
+	case "self":
+		manager, hr = false, false
+	case "team":
+		if !manager {
+			fail(w, r, 403, "FORBIDDEN")
+			return
+		}
+		hr = false
+	default:
+		fail(w, r, 400, "INVALID_INPUT")
+		return
+	}
+	rows, err := a.db.Query(r.Context(), `SELECT id::text FROM employees WHERE ($5 AND id=$1) OR ($2 AND manager_id=$1) OR ($3 AND ($4::uuid IS NULL OR department_id=$4))`,
+		i.EmployeeID, manager, hr, i.HRDepartment, scope != "team")
 	if err != nil {
 		fail(w, r, 503, "UNAVAILABLE")
 		return

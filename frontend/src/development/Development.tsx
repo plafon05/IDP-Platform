@@ -160,7 +160,7 @@ function DeadlineStatus({dueAt,active}:{dueAt?:string|null;active:boolean}) {
   useEffect(()=>{if(!active)return;const timer=window.setInterval(()=>setNow(Date.now()),60000);return ()=>window.clearInterval(timer);},[active]);
   return active && dueAt && new Date(dueAt).getTime()<=now ? <Typography.Text type="danger">Срок истёк</Typography.Text>:null;
 }
-export function Development({ request, user, initialPlan, initialTab }: { request: Request; user: User; initialPlan?:string; initialTab?:string }) {
+export function Development({ request, user, initialPlan, initialTab, planScope }: { request: Request; user: User; initialPlan?:string; initialTab?:string; planScope?:'self'|'team' }) {
   const cache = useQueryClient();
   const [testAssignment,setTestAssignment]=useState<{employee:string;id:string;self:boolean}>();
   const [showNotices,setShowNotices]=useState(false);
@@ -183,7 +183,7 @@ export function Development({ request, user, initialPlan, initialTab }: { reques
   const programs = useQuery({ queryKey: ['development', 'programs',search,profileFilter,competencyFilter], enabled: library, queryFn: () => request<Program[]>('/development/programs?q='+encodeURIComponent(search)+'&profile_id='+(profileFilter||'')+'&competency_id='+(competencyFilter||'')) });
   const [page,setPage]=useState(1); const [size,setSize]=useState(50);
   const adaptation=useQuery({queryKey:['development','adaptation',page,size],enabled:tab==='adaptation',queryFn:()=>request<{items:Plan[];total:number}>('/development/plans?kind=adaptation&limit='+size+'&offset='+((page-1)*size))});
-  const plans = useQuery({ queryKey: ['development', 'plans',page,size], queryFn: () => request<{items:Plan[];total:number}>('/development/plans?limit='+size+'&offset='+((page-1)*size)) });
+  const plans = useQuery({ queryKey: ['development', 'plans',planScope,page,size], queryFn: () => request<{items:Plan[];total:number}>('/development/plans?scope='+(planScope||'')+'&limit='+size+'&offset='+((page-1)*size)) });
   const detail = useQuery({ queryKey: ['development', 'plan', selected], enabled: !!selected, queryFn: () => request<Detail>('/development/plans/' + selected) });
   const people = useQuery({ queryKey: ['development', 'people'], enabled: manager, queryFn: () => request<{ items: { id: string; full_name: string }[] }>('/employees?limit=100') });
   const catalog = useQuery({ queryKey: ['talent', 'catalog'], queryFn: () => request<Catalog>('/talent/catalog') });

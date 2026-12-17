@@ -49,8 +49,11 @@ export function Analytics({ request, openPlan }: { request: Request; openPlan: (
   const cache = useQueryClient();
   const [filter,setFilter] = useState<Filter>({});
   const [form] = Form.useForm<Filter>();
-  const query = useQuery({queryKey:['analytics',filter],queryFn:()=>request<Overview>(root+'/overview?'+new URLSearchParams(
-    Object.entries(filter).filter(([,value])=>value)))});
+  const query = useQuery({
+    queryKey:['analytics',filter],
+    queryFn:()=>request<Overview>(root+'/overview?'+new URLSearchParams(Object.entries(filter).filter(([,value])=>value))),
+    refetchInterval:query=>query.state.data?.partial?3000:false,
+  });
   const available = useQuery({queryKey:['analytics',filter.to?{to:filter.to}:{}],
     queryFn:()=>request<Overview>(root+'/overview'+(filter.to?'?to='+encodeURIComponent(filter.to):''))});
   const jobs = useQuery({queryKey:['analytics-reports'],queryFn:()=>request<Job[]>(root+'/reports'),

@@ -70,6 +70,8 @@ paths:
     get:
       summary: Readable employee IDs for a scoped paginated plan query
       description: 'DEVELOPMENT_EMPLOYEE_TOKEN, actor audience development-plan. Self, current direct reports and HR scope are resolved from Employee; no cached management relation grants access.'
+      parameters:
+        - {name: scope, in: query, schema: {type: string, enum: [self, team]}}
       responses:
         '200':
           description: 'Current readable employee IDs'

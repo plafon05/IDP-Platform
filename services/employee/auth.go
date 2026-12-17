@@ -907,17 +907,27 @@ func (a *app) list(w http.ResponseWriter, r *http.Request, i identity) {
 		fail(w, r, 400, "INVALID_INPUT")
 		return
 	}
+	scope := r.URL.Query().Get("scope")
+	if scope != "" && scope != "team" {
+		fail(w, r, 400, "INVALID_INPUT")
+		return
+	}
+	manager := has(i, "manager")
+	if scope == "team" && !manager {
+		fail(w, r, 403, "FORBIDDEN")
+		return
+	}
+	const selection = ` FROM employees e JOIN accounts a ON a.employee_id=e.id
+ WHERE ((NOT $6 AND e.id=$1) OR ($2 AND e.manager_id=$1) OR ($3 AND ($4::uuid IS NULL OR e.department_id=$4)))
+ AND (e.full_name ILIKE '%'||$5||'%' OR a.email ILIKE '%'||$5||'%')`
+	args := []any{i.EmployeeID, manager, scope != "team" && has(i, "hr_admin"), i.HRDepartment, search, scope == "team"}
 	var total int
-	if err := a.db.QueryRow(r.Context(), `SELECT count(*) FROM employees e JOIN accounts a ON a.employee_id=e.id
- WHERE (e.id=$1 OR ($2 AND e.manager_id=$1) OR ($3 AND ($4::uuid IS NULL OR e.department_id=$4)))
- AND (e.full_name ILIKE '%'||$5||'%' OR a.email ILIKE '%'||$5||'%')`, i.EmployeeID, has(i, "manager"), has(i, "hr_admin"), i.HRDepartment, search).Scan(&total); err != nil {
+	if err := a.db.QueryRow(r.Context(), "SELECT count(*)"+selection, args...).Scan(&total); err != nil {
 		fail(w, r, 503, "UNAVAILABLE")
 		return
 	}
-	rows, err := a.db.Query(r.Context(), `SELECT e.id::text,e.full_name,a.email,e.position,(e.active AND e.hris_employed),e.revision
- FROM employees e JOIN accounts a ON a.employee_id=e.id
- WHERE (e.id=$1 OR ($2 AND e.manager_id=$1) OR ($3 AND ($4::uuid IS NULL OR e.department_id=$4))) AND (e.full_name ILIKE '%'||$5||'%' OR a.email ILIKE '%'||$5||'%')
- ORDER BY e.full_name,e.id LIMIT $6 OFFSET $7`, i.EmployeeID, has(i, "manager"), has(i, "hr_admin"), i.HRDepartment, search, limit, offset)
+	rows, err := a.db.Query(r.Context(), `SELECT e.id::text,e.full_name,a.email,e.position,(e.active AND e.hris_employed),e.revision`+
+		selection+" ORDER BY e.full_name,e.id LIMIT $7 OFFSET $8", append(args, limit, offset)...)
 	if err != nil {
 		fail(w, r, 503, "UNAVAILABLE")
 		return

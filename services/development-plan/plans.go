@@ -315,7 +315,16 @@ func (a *app) listPlans(w http.ResponseWriter, r *http.Request, actor access) {
 		problem(w, r, errInput)
 		return
 	}
-	resp, err := a.employeeRequest(r.Context(), "GET", "/internal/v1/development/targets", nil, r.Header.Get("X-Actor-Assertion"), r.Header.Get("X-Request-ID"))
+	scope := r.URL.Query().Get("scope")
+	if scope != "" && scope != "self" && scope != "team" {
+		problem(w, r, errInput)
+		return
+	}
+	if scope == "team" && !actor.IsManager {
+		problem(w, r, errForbidden)
+		return
+	}
+	resp, err := a.employeeRequest(r.Context(), "GET", "/internal/v1/development/targets?scope="+scope, nil, r.Header.Get("X-Actor-Assertion"), r.Header.Get("X-Request-ID"))
 	if err != nil {
 		problem(w, r, err)
 		return
@@ -337,6 +346,12 @@ func (a *app) listPlans(w http.ResponseWriter, r *http.Request, actor access) {
 	}
 	var total int
 	where := ` FROM plans WHERE employee_id=ANY($1::uuid[]) AND (employee_id<>$2 OR shared OR status<>'draft') AND content->>'title' ILIKE '%'||$3||'%'`
+	if scope == "self" {
+		where += " AND employee_id=$2"
+	}
+	if scope == "team" {
+		where += " AND employee_id<>$2"
+	}
 	if kind == "adaptation" {
 		where += " AND hire_id IS NOT NULL"
 	} else {

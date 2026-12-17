@@ -6,7 +6,8 @@ const { setup, until, isolated } = require('./stage8-analytics.cjs');
 
 async function run() {
   const { fixture,login } = await setup();
-  const manager=await login(fixture.manager),hr=await login(fixture.hr),staff=await login(fixture.participant),outsider=await login(fixture.outsider);
+  let manager=await login(fixture.manager);
+  const hr=await login(fixture.hr),staff=await login(fixture.participant),outsider=await login(fixture.outsider);
   const root='/analytics/reports';
   const filters={employee_id:fixture.participant.id};
   const xlsx={ command_id:randomUUID(),format:'xlsx',filters },pdf={ command_id:randomUUID(),format:'pdf',filters };
@@ -55,6 +56,17 @@ assert not any(b'<f>' in workbook.read(n) for n in workbook.namelist() if n.star
   } finally {
     const latest=(await hr(person)).profile;
     await hr(person,{method:'PUT',body:{...latest,manager_id:fixture.manager.id}});
+  }
+  const supervisor='/employees/'+fixture.manager.id;
+  const managerProfile=(await hr(supervisor)).profile;
+  try {
+    await hr(supervisor,{method:'PUT',body:{...managerProfile,roles:['employee']}});
+    const ordinary=await login(fixture.manager);
+    await ordinary(root+'/'+xlsx.command_id+'/file',{status:403});
+  } finally {
+    const latest=(await hr(supervisor)).profile;
+    await hr(supervisor,{method:'PUT',body:{...latest,roles:managerProfile.roles}});
+    manager=await login(fixture.manager);
   }
   if(process.env.STAGE8_COMPOSE_ENV) {
     const sql = query => isolated(fixture,'exec','-T','analytics-db','sh','-c',
