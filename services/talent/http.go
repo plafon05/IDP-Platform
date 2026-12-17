@@ -124,6 +124,7 @@ type access struct {
 	ActorID        string `json:"actor_id"`
 	Revision       int64  `json:"revision"`
 	IsHR           bool   `json:"is_hr"`
+	ReserveActive  bool   `json:"reserve_active"`
 	CanReserve     bool   `json:"can_reserve"`
 	CanReadReserve bool   `json:"can_read_reserve"`
 	IsManager      bool   `json:"is_manager"`

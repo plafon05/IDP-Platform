@@ -3631,6 +3631,9 @@
       "ReserveCandidate": {
         "type": "object",
         "properties": {
+          "active": {
+            "type": "boolean"
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -3644,7 +3647,8 @@
               "recommended",
               "not_matched",
               "insufficient_data",
-              "disabled"
+              "disabled",
+              "inactive"
             ]
           },
           "gap": {

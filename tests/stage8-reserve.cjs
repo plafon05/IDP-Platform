@@ -81,6 +81,22 @@ async function run() {
   assert.deepEqual(log.decisions.map(d => d.included), [false, true]);
   assert.equal(log.recommendations.length, 1);
   assert.equal((await mine()).included, false);
+  if (process.env.STAGE8_CHECK_INACTIVE === '1') {
+    const current = (await hr(person)).profile;
+    await hr(history + '/decide', { body: { ...include, expected_revision: 2, command_id: randomUUID() }, status: 201 });
+    await hr(person, { method: 'PUT', body: { ...current, active: false } });
+    try {
+      const inactive = (await hr(candidate)).items.find(row => row.id === fixture.participant.id);
+      assert.equal(inactive.screening, 'inactive');
+      assert.equal(inactive.included, true);
+      await hr(history + '/decide', { body: { ...include, expected_revision: 3, command_id: randomUUID() }, status: 403 });
+      await hr(history + '/decide', { body: { ...include, included: false, expected_revision: 3, command_id: randomUUID() }, status: 201 });
+      assert.equal((await hr(history)).decisions[0].included, false);
+    } finally {
+      const latest = (await hr(person)).profile;
+      await hr(person, { method: 'PUT', body: { ...latest, active: true } });
+    }
+  }
   if (process.env.STAGE8_FIXTURE) await writeFile(process.env.STAGE8_FIXTURE, JSON.stringify({ ...fixture, reserve: { id, name, competency } }), { mode: 0o600 });
   console.log('Reserve: scoped roster, composed profile from existing development, Pending/Final distinction, recommendation, explicit HR decision, replay and history passed');
 }

@@ -91,6 +91,7 @@ func (a *app) saveReserveCriteria(w http.ResponseWriter, r *http.Request, actor 
 }
 
 type rosterEntry struct {
+	Active       bool   `json:"active"`
 	ID           string `json:"id"`
 	Name         string `json:"name"`
 	CanDecide    bool   `json:"can_decide"`
@@ -153,7 +154,7 @@ func (a *app) reserveCandidates(w http.ResponseWriter, r *http.Request, actor ac
 	}
 	var items json.RawMessage
 	err = tx.QueryRow(ctx, `WITH candidates AS (
- SELECT * FROM jsonb_to_recordset($1) AS r(id uuid,name text,can_decide boolean,can_recommend boolean)
+ SELECT * FROM jsonb_to_recordset($1) AS r(id uuid,name text,active boolean,can_decide boolean,can_recommend boolean)
  ), facts AS (
  SELECT r.*,gap.items,coalesce(gap.deficit,0) AS gap,coalesce(gap.unknown,0) AS missing,
  evidence.plans,evidence.tests,evidence.courses,coalesce(d.included,false) AS included,coalesce(d.revision,0) AS decision_revision,
@@ -176,9 +177,9 @@ func (a *app) reserveCandidates(w http.ResponseWriter, r *http.Request, actor ac
  LEFT JOIN LATERAL (SELECT included,revision FROM reserve_decisions WHERE employee_id=r.id AND profile_id=$2 ORDER BY revision DESC LIMIT 1) d ON true
  )
  SELECT coalesce(jsonb_agg(to_jsonb(f) || jsonb_build_object('screening',
- CASE WHEN NOT $6 THEN 'disabled' WHEN missing>0 THEN 'insufficient_data'
+ CASE WHEN NOT active THEN 'inactive' WHEN NOT $6 THEN 'disabled' WHEN missing>0 THEN 'insufficient_data'
  WHEN gap<=$4 AND plans+tests+courses >= $5 THEN 'recommended' ELSE 'not_matched' END) ORDER BY id),'[]')
- FROM facts f`, data, id, criteria.Version, criteria.MaxGap, criteria.MinResults, criteria.Active).Scan(&items)
+ FROM facts f WHERE active OR decision_revision>0`, data, id, criteria.Version, criteria.MaxGap, criteria.MinResults, criteria.Active).Scan(&items)
 	if err != nil {
 		problem(w, r, err)
 		return
@@ -283,6 +284,10 @@ func (a *app) saveReserveAction(w http.ResponseWriter, r *http.Request, actor ac
 		return
 	}
 	if decision {
+		if *c.Included && !actor.ReserveActive {
+			problem(w, r, errForbidden)
+			return
+		}
 		var revision int64
 		var included bool
 		err = tx.QueryRow(ctx, `SELECT coalesce(d.revision,0),coalesce(d.included,false) FROM (VALUES(1)) s(n)

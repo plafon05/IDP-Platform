@@ -7,7 +7,7 @@ type Criterion = {
   profile_id: string; profile_version: number; revision: number; max_gap: number; min_results: number; active: boolean;
 };
 type Candidate = {
-  id: string; name: string; screening: string; gap: number; missing: number; plans: number; tests: number; courses: number;
+  id: string; name: string; active: boolean; screening: string; gap: number; missing: number; plans: number; tests: number; courses: number;
   included: boolean; decision_revision: number; manager_recommended: boolean; can_decide: boolean; can_recommend: boolean;
   items: { competency_id: string; name: string; required: number; final: number | null; deficit: number | null }[];
 };
@@ -16,7 +16,7 @@ type LogEntry = { command_id: string; author_id: string; reason: string; created
 const root = '/talent/reserve';
 const states: Record<string, string> = {
   recommended: 'Соответствует критериям', not_matched: 'Критерии не выполнены',
-  insufficient_data: 'Недостаточно данных', disabled: 'Отбор отключён',
+  insufficient_data: 'Недостаточно данных', disabled: 'Отбор отключён', inactive: 'Сотрудник неактивен',
 };
 
 export function Reserve({ request, canConfigure }: { request: Request; canConfigure: boolean }) {
@@ -68,7 +68,7 @@ export function Reserve({ request, canConfigure }: { request: Request; canConfig
           { title: 'Действия', render: (_, row) => <Space wrap>
             {row.manager_recommended && <span>Рекомендован руководителем</span>}
             {row.can_recommend && <Button onClick={() => { save.reset(); setAction({ row, command: crypto.randomUUID() }); }}>Рекомендовать</Button>}
-            {row.can_decide && <Button onClick={() => { save.reset(); setAction({ row, included: !row.included, command: crypto.randomUUID() }); }}>
+            {row.can_decide && (row.active || row.included) && <Button onClick={() => { save.reset(); setAction({ row, included: !row.included, command: crypto.randomUUID() }); }}>
               {row.included ? 'Исключить' : 'Включить'}
             </Button>}
             <Button onClick={() => setHistory(row)}>История</Button>
