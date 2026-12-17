@@ -2041,6 +2041,9 @@
               "employee",
               "manager"
             ]
+          },
+          "reminders": {
+            "$ref": "#/components/schemas/ReminderPolicy"
           }
         },
         "required": [
@@ -2080,6 +2083,9 @@
             "items": {
               "$ref": "#/components/schemas/Checkpoint"
             }
+          },
+          "reminders": {
+            "$ref": "#/components/schemas/ReminderPolicy"
           }
         },
         "required": [
@@ -3050,6 +3056,25 @@
           "examined_at",
           "plan_id"
         ]
+      },
+      "ReminderPolicy": {
+        "type": "object",
+        "properties": {
+          "before_hours": {
+            "type": "array",
+            "uniqueItems": true,
+            "maxItems": 10,
+            "nullable": true,
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 720
+            }
+          },
+          "overdue": {
+            "type": "boolean"
+          }
+        }
       }
     }
   }

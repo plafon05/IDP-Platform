@@ -116,6 +116,25 @@ paths:
         '403': {description: Actor is not the current manager}
         '409': {description: Employee projection is behind}
         '503': {description: Dependency unavailable}
+  /internal/v1/reminders/{id}/valid:
+    get:
+      summary: Validate an emitted reminder before creating a notification or sending mail
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: X-Service-Token, in: header, required: true, schema: {type: string}, description: Notification-to-Development token}
+      responses:
+        '200':
+          description: Current reminder validity
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [valid]
+                properties:
+                  valid: {type: boolean}
+        '400': {description: Invalid reminder ID}
+        '401': {description: Service credentials required}
+        '503': {description: Dependency unavailable}
 components:
   securitySchemes:
     serviceToken: {type: apiKey, in: header, name: X-Service-Token}

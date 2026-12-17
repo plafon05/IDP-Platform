@@ -11,37 +11,39 @@ import (
 var ErrInput = errors.New("invalid plan content")
 
 type Task struct {
-	Responsible     string     `json:"responsible,omitempty"`
-	AssignmentError string     `json:"assignment_error,omitempty"`
-	DueAt           *time.Time `json:"due_at"`
-	ID              string     `json:"id"`
-	Title           string     `json:"title"`
-	Instructions    string     `json:"instructions"`
-	Deadline        string     `json:"deadline"`
-	Weight          int        `json:"weight"`
-	Criterion       string     `json:"criterion"`
-	Course          *CourseRef `json:"course,omitempty"`
-	EligibleFrom    *time.Time `json:"eligible_from,omitempty"`
-	TestVersion     string     `json:"test_version_id,omitempty"`
-	Duration        int        `json:"duration,omitempty"`
-	MinimumScore    *int       `json:"minimum_score,omitempty"`
-	Competencies    []string   `json:"competency_ids,omitempty"`
-	AssignmentID    string     `json:"assignment_id,omitempty"`
-	AssignmentState string     `json:"assignment_state,omitempty"`
-	Review          bool       `json:"requires_review"`
-	Links           []string   `json:"links"`
-	Attachments     []string   `json:"attachments"`
-	Status          string     `json:"status"`
-	ResultScore     *int       `json:"result_score,omitempty"`
-	ResultID        string     `json:"result_id,omitempty"`
+	Reminder        *ReminderPolicy `json:"reminders,omitempty"`
+	Responsible     string          `json:"responsible,omitempty"`
+	AssignmentError string          `json:"assignment_error,omitempty"`
+	DueAt           *time.Time      `json:"due_at"`
+	ID              string          `json:"id"`
+	Title           string          `json:"title"`
+	Instructions    string          `json:"instructions"`
+	Deadline        string          `json:"deadline"`
+	Weight          int             `json:"weight"`
+	Criterion       string          `json:"criterion"`
+	Course          *CourseRef      `json:"course,omitempty"`
+	EligibleFrom    *time.Time      `json:"eligible_from,omitempty"`
+	TestVersion     string          `json:"test_version_id,omitempty"`
+	Duration        int             `json:"duration,omitempty"`
+	MinimumScore    *int            `json:"minimum_score,omitempty"`
+	Competencies    []string        `json:"competency_ids,omitempty"`
+	AssignmentID    string          `json:"assignment_id,omitempty"`
+	AssignmentState string          `json:"assignment_state,omitempty"`
+	Review          bool            `json:"requires_review"`
+	Links           []string        `json:"links"`
+	Attachments     []string        `json:"attachments"`
+	Status          string          `json:"status"`
+	ResultScore     *int            `json:"result_score,omitempty"`
+	ResultID        string          `json:"result_id,omitempty"`
 }
 type Stage struct {
-	Checkpoints []Checkpoint `json:"checkpoints,omitempty"`
-	DueAt       *time.Time   `json:"due_at"`
-	ID          string       `json:"id"`
-	Title       string       `json:"title"`
-	Deadline    string       `json:"deadline"`
-	Tasks       []Task       `json:"tasks"`
+	Reminder    *ReminderPolicy `json:"reminders,omitempty"`
+	Checkpoints []Checkpoint    `json:"checkpoints,omitempty"`
+	DueAt       *time.Time      `json:"due_at"`
+	ID          string          `json:"id"`
+	Title       string          `json:"title"`
+	Deadline    string          `json:"deadline"`
+	Tasks       []Task          `json:"tasks"`
 }
 type Content struct {
 	TimeZone      string   `json:"time_zone"`
@@ -85,7 +87,7 @@ func Validate(c Content, instance bool) error {
 				}
 			}
 		}
-		if strings.TrimSpace(stage.Title) == "" || len(stage.Title) > 1000 || !date(stage.Deadline) {
+		if strings.TrimSpace(stage.Title) == "" || len(stage.Title) > 1000 || !date(stage.Deadline) || !stage.Reminder.Valid() || stage.Reminder != nil && stage.Deadline == "" {
 			return ErrInput
 		}
 		for _, task := range stage.Tasks {
@@ -93,7 +95,7 @@ func Validate(c Content, instance bool) error {
 			if !identifiers(task.Attachments) || len(task.Attachments) > 30 || strings.ContainsRune(task.Title+task.Instructions, 0) {
 				return ErrInput
 			}
-			if count > 500 || strings.TrimSpace(task.Title) == "" || len(task.Title) > 1000 || len(task.Instructions) > 20000 || !date(task.Deadline) || !validCriterion(task) || task.Weight <= 0 || task.Weight > 1e6 {
+			if count > 500 || strings.TrimSpace(task.Title) == "" || len(task.Title) > 1000 || len(task.Instructions) > 20000 || !date(task.Deadline) || !task.Reminder.Valid() || task.Reminder != nil && task.Deadline == "" || !validCriterion(task) || task.Weight <= 0 || task.Weight > 1e6 {
 				return ErrInput
 			}
 		}

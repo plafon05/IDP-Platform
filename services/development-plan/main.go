@@ -62,6 +62,14 @@ func main() {
 		os.Exit(1)
 	}
 	defer bus.transport.CloseIdleConnections()
+	interval := time.Minute
+	if value := os.Getenv("REMINDER_INTERVAL"); value != "" {
+		interval, err = time.ParseDuration(value)
+		if err != nil || interval < time.Second || interval > time.Hour {
+			logger.Error("invalid reminder interval")
+			os.Exit(1)
+		}
+	}
 	stream := application.stream(bus, store, policy)
 	hires := application.hireStream(bus, store, policy)
 	mux := http.NewServeMux()
@@ -74,7 +82,7 @@ func main() {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		state, err := postgres.New(pool).MigrationState(ctx)
-		if err != nil || state.Dirty || state.Version != 7 {
+		if err != nil || state.Dirty || state.Version != 8 {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			json.NewEncoder(w).Encode(map[string]string{"code": "NOT_READY", "message": "Database migration unavailable", "correlation_id": r.Header.Get("X-Request-ID")})
@@ -104,7 +112,10 @@ func main() {
 		go func() { defer close(consuming); stream.Run(ctx) }()
 		hiring := make(chan struct{})
 		go func() { defer close(hiring); hires.Run(ctx) }()
+		reminding := make(chan struct{})
+		go func() { defer close(reminding); application.reminderWorker(ctx, interval) }()
 		application.relay(ctx, bus)
+		<-reminding
 		<-consuming
 		<-hiring
 	}()

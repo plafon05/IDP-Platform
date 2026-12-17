@@ -87,6 +87,9 @@ func (a *app) record(ctx context.Context, tx pgx.Tx, r *http.Request, p *plan, c
 	if err := a.checkpoints(r, tx, p, actor); err != nil {
 		return err
 	}
+	if err := syncReminders(ctx, tx, p); err != nil {
+		return err
+	}
 	p.Progress = domain.Progress(p.Content)
 	body, err := json.Marshal(p.Content)
 	if err != nil {

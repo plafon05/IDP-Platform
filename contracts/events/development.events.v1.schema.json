@@ -713,6 +713,112 @@
           ]
         }
       }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "development.deadline_reminder_due.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "reminder_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "plan_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "object_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "object_type": {
+              "type": "string",
+              "enum": [
+                "task",
+                "stage"
+              ]
+            },
+            "deadline": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "revision": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "reminder_id",
+            "plan_id",
+            "employee_id",
+            "object_id",
+            "object_type",
+            "deadline",
+            "revision"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "development.deadline_overdue.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "reminder_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "plan_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "object_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "object_type": {
+              "type": "string",
+              "enum": [
+                "task",
+                "stage"
+              ]
+            },
+            "deadline": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "revision": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "reminder_id",
+            "plan_id",
+            "employee_id",
+            "object_id",
+            "object_type",
+            "deadline",
+            "revision"
+          ]
+        }
+      }
     }
   ]
 }

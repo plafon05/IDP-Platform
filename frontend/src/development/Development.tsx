@@ -1,5 +1,5 @@
 import { AdaptationTemplates } from "./Adaptation";
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { Alert, Button, Card, Checkbox, Form, Input, InputNumber, Modal, Select, Space, Table, Tabs, Typography, Upload } from 'antd';
 import type { Request, Catalog } from '../talent/api';
@@ -9,8 +9,9 @@ import { courseKey, coursePath, type Course, type Learning } from '../talent/lea
 type CourseRef = { source_id: string; course_id: string; external_assignment_id?: string };
 type Rule = { id?: string; competency_id: string; target_level: number; mode: string; test_task_id?: string; minimum_score?: number; outcome?: string };
 type Checkpoint = { id?: string; title: string; task_ids: string[]; reached?: boolean; rules?: Rule[] };
-type Task = { responsible?: string; test_version_id?:string; duration?:number; minimum_score?:number; course?:CourseRef; competency_ids?:string[]; assignment_id?:string; assignment_state?:string; result_score?:number; id?: string; title: string; instructions: string; deadline: string; weight: number; criterion: string; requires_review: boolean; links: string[]; attachments: string[]; status?: string; result_id?: string };
-type Stage = { id?: string; title: string; deadline: string; tasks: Task[]; checkpoints?: Checkpoint[] };
+type ReminderPolicy = {before_hours:number[];overdue:boolean};
+type Task = { reminders?: ReminderPolicy; due_at?:string|null; responsible?: string; test_version_id?:string; duration?:number; minimum_score?:number; course?:CourseRef; competency_ids?:string[]; assignment_id?:string; assignment_state?:string; result_score?:number; id?: string; title: string; instructions: string; deadline: string; weight: number; criterion: string; requires_review: boolean; links: string[]; attachments: string[]; status?: string; result_id?: string };
+type Stage = { reminders?:ReminderPolicy; due_at?:string|null; id?: string; title: string; deadline: string; tasks: Task[]; checkpoints?: Checkpoint[] };
 type Content = { time_zone?: string; title: string; goals: string; career_goals: string; theme: string; profile_ids: string[]; competency_ids: string[]; start_date: string; end_date: string; stages: Stage[] };
 type Program = { id: string; author_id: string; version: number; published: boolean; archived: boolean; content: Content };
 type Plan = { hire_id?: string; adaptation_template_version?:number; id: string; employee_id: string; revision: number; status: string; shared: boolean; content: Content; progress: number | null; basis: unknown; source_program_id: string | null; source_version: number | null };
@@ -22,6 +23,15 @@ const empty: Content = { title: '', goals: '', career_goals: '', theme: '', prof
 const rules = [{ required: true, message: 'Обязательное поле' }];
 const status: Record<string, string> = { draft: 'Черновик', active: 'Выполняется', completed: 'Завершён', cancelled: 'Отменён', not_started: 'Не начато', in_progress: 'Выполняется', on_review: 'На проверке' };
 function ErrorMessage({ error }: { error: unknown }) { return error ? <Alert type="error" showIcon message={error instanceof Error ? error.message : 'Ошибка операции'} /> : null; }
+
+function ReminderFields({prefix}:{prefix:(string|number)[]}) {
+  return <Space wrap align="baseline">
+    <Form.Item name={[...prefix,'reminders','before_hours']} label="Напомнить до срока">
+      <Select mode="multiple" style={{minWidth:175}} options={[1,4,12,24,48,72,168,336,720].map(value=>({value,label:value+' ч'}))}/>
+    </Form.Item>
+    <Form.Item name={[...prefix,'reminders','overdue']} valuePropName="checked"><Checkbox>Сообщить о просрочке</Checkbox></Form.Item>
+  </Space>;
+}
 
 function ContentFields({ catalog, files, instance, tests, courses, adaptation }: { adaptation?:boolean; catalog?: Catalog; files: File[]; instance: boolean; tests: TestVersion[]; courses: Course[] }) {
   return <>
@@ -40,12 +50,14 @@ function ContentFields({ catalog, files, instance, tests, courses, adaptation }:
         <Form.Item name={[stage.name, 'id']} hidden><Input /></Form.Item>
         <Form.Item name={[stage.name, 'title']} label="Название этапа — Обязательное поле" rules={rules}><Input /></Form.Item>
         <Form.Item name={[stage.name, 'deadline']} label="Срок этапа"><Input type="date" /></Form.Item>
+        <ReminderFields prefix={[stage.name]}/>
         <Form.List name={[stage.name, 'tasks']}>{(tasks, taskActions) => <>
           {tasks.map(task => <Card key={task.key} size="small" title="Задание" extra={<Button danger onClick={() => taskActions.remove(task.name)}>Убрать задание</Button>}>
             <Form.Item name={[task.name, 'id']} hidden><Input /></Form.Item>
             <Form.Item name={[task.name, 'title']} label="Задание — Обязательное поле" rules={rules}><Input /></Form.Item>
             <Form.Item name={[task.name, 'instructions']} label="Инструкции"><Input.TextArea /></Form.Item>
             <Form.Item name={[task.name, 'deadline']} label="Срок задания (обязателен для назначения)"><Input type="date" /></Form.Item>
+            <ReminderFields prefix={[task.name]}/>
             <Form.Item name={[task.name, 'weight']} label="Вес — Обязательное поле" rules={[...rules,{type:"number",min:1,message:"Вес должен быть положительным целым числом"}]}><InputNumber min={1} max={1000000} precision={0} /></Form.Item>
             <Form.Item name={[task.name, 'criterion']} label="Критерий выполнения" rules={rules}><Select disabled={adaptation} options={[{ value: 'employee_mark', label: 'Отметка сотрудника с результатом' }, {value:'test_result',label:'Результат теста'}, {value:'lms_result',label:'Результат курса LMS'}]} /></Form.Item>
             <Form.Item name={[task.name,'competency_ids']} label="Компетенции задания"><Select mode="multiple" options={catalog?.competencies.map(c=>({value:c.id,label:c.name}))}/></Form.Item>
@@ -115,7 +127,8 @@ const assignmentLabels:Record<string,string>={preparing:'Назначение п
 const ruleLabels:Record<string,string>={processing:'Ожидает обработки',final:'Применён окончательный уровень',pending:'Ожидает подтверждения',scope_changed:'Изменилась подчинённость',invalid_level_or_profile:'Уровень или профиль недоступен',newer_assessment:'Есть более новая оценка'};
 function applicableContent(content: Content): Content {
   return {...content,stages:content.stages?.map(stage=>({...stage,
-    tasks:stage.tasks.map(task=>({...task,test_version_id:task.criterion==='test_result'?task.test_version_id:undefined,
+    reminders:stage.deadline && (stage.reminders?.overdue || stage.reminders?.before_hours?.length)?stage.reminders:undefined,
+    tasks:stage.tasks.map(task=>({...task,reminders:task.deadline && (task.reminders?.overdue || task.reminders?.before_hours?.length)?task.reminders:undefined,test_version_id:task.criterion==='test_result'?task.test_version_id:undefined,
       duration:task.criterion==='test_result'?task.duration:undefined,course:task.criterion==='lms_result'?task.course:undefined,
       minimum_score:task.criterion==='employee_mark'?undefined:task.minimum_score})),
     checkpoints:stage.checkpoints?.map(point=>({...point,rules:point.rules?.map(rule=>({...rule,minimum_score:rule.test_task_id?rule.minimum_score:undefined}))})),
@@ -142,6 +155,11 @@ function HistoryView({ value, catalog }: { value: unknown; catalog?: Catalog }) 
   </>;
 }
 
+function DeadlineStatus({dueAt,active}:{dueAt?:string|null;active:boolean}) {
+  const [now,setNow]=useState(()=>Date.now());
+  useEffect(()=>{if(!active)return;const timer=window.setInterval(()=>setNow(Date.now()),60000);return ()=>window.clearInterval(timer);},[active]);
+  return active && dueAt && new Date(dueAt).getTime()<=now ? <Typography.Text type="danger">Срок истёк</Typography.Text>:null;
+}
 export function Development({ request, user, initialPlan, initialTab }: { request: Request; user: User; initialPlan?:string; initialTab?:string }) {
   const cache = useQueryClient();
   const [testAssignment,setTestAssignment]=useState<{employee:string;id:string;self:boolean}>();
@@ -245,8 +263,10 @@ export function Development({ request, user, initialPlan, initialTab }: { reques
         </>}
       </Space>
       {p.content.stages.map(stage => <Card key={stage.id} size="small" title={stage.title + (stage.deadline ? ' · ' + stage.deadline : '')}>
+        <DeadlineStatus dueAt={stage.due_at} active={!closed && p.status==='active' && !(stage.tasks.length>0 && stage.tasks.every(t=>t.status==='completed'))} />
         {stage.tasks.map(t => <Card key={t.id} size="small" title={t.title}>
           <p>{t.instructions}</p><p>Вес {t.weight} · {status[t.status || 'not_started']} · {t.deadline || 'Без срока'}</p>
+          <DeadlineStatus dueAt={t.due_at} active={!closed && p.status==='active' && t.status!=='completed'} />
           {t.assignment_state && <p>{assignmentLabels[t.assignment_state]}</p>}
           {t.result_score != null && <p>Баллы {t.result_score}</p>}
           {t.assignment_id && t.assignment_state !== 'preparing' && t.assignment_state !== 'rejected' && (detail.data!.can_manage || detail.data!.can_submit) &&
