@@ -121,12 +121,15 @@ func serviceToken(r *http.Request, key string) bool {
 }
 
 type access struct {
-	ActorID      string `json:"actor_id"`
-	Revision     int64  `json:"revision"`
-	IsManager    bool   `json:"is_manager"`
-	CatalogAdmin bool   `json:"catalog_admin"`
-	CanSelf      bool   `json:"can_self"`
-	CanAssess    bool   `json:"can_assess"`
+	ActorID        string `json:"actor_id"`
+	Revision       int64  `json:"revision"`
+	IsHR           bool   `json:"is_hr"`
+	CanReserve     bool   `json:"can_reserve"`
+	CanReadReserve bool   `json:"can_read_reserve"`
+	IsManager      bool   `json:"is_manager"`
+	CatalogAdmin   bool   `json:"catalog_admin"`
+	CanSelf        bool   `json:"can_self"`
+	CanAssess      bool   `json:"can_assess"`
 }
 
 func (a *app) employeeRequest(ctx context.Context, method, path string, payload []byte, assertion, requestID string) (*http.Response, error) {
@@ -219,6 +222,7 @@ func (a *app) protected(admin bool, handler talentHandler) http.HandlerFunc {
 func (a *app) register(mux *http.ServeMux) {
 	const api = "/api/v1/talent/"
 	a.registerTesting(mux, api)
+	a.registerReserve(mux, api)
 	mux.HandleFunc("GET "+api+"people/{employee}/recommendations", a.protected(false, a.recommendations))
 	mux.HandleFunc("GET "+api+"people/{employee}/learning-results", a.protected(false, a.personLearning))
 	mux.HandleFunc("GET "+api+"learning/courses", a.protected(false, a.learningCatalog))

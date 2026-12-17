@@ -76,7 +76,7 @@ function History({ request, path, catalog }: { request: Request; path: string; c
   </Card>;
 }
 
-export function PersonTalent({ request, employee, name }: { request: Request; employee: string; name: string }) {
+export function PersonTalent({ request, employee, name, openPlan }: { request: Request; employee: string; name: string; openPlan?: (id: string) => void }) {
   const [selection, setSelection] = useState<string>();
   const [editor, setEditor] = useState<AssessmentEditor | null>(null);
   const client = useQueryClient();
@@ -119,6 +119,16 @@ export function PersonTalent({ request, employee, name }: { request: Request; em
       <Typography.Paragraph>Кадровая должность · {data.personnel.position || 'Не указана'}</Typography.Paragraph>
       {data.personnel.department && <Typography.Paragraph>Подразделение · {data.personnel.department}</Typography.Paragraph>}
       <Typography.Text type="secondary">Кадровые данные обновлены {new Date(data.personnel.synced_at).toLocaleString('ru-RU')}</Typography.Text>
+    </Card>
+    <Card title="ИПР и адаптация">
+      <Table<TalentProfile['development'][number]> rowKey="plan_id" dataSource={data.development}
+        locale={{ emptyText: 'Нет доступных сведений о планах' }} pagination={{pageSize: 5}}
+        columns={[
+          {title: 'План', render: (_, row) => <Button type="link" disabled={!openPlan} onClick={() => openPlan?.(row.plan_id)}>{row.adaptation ? 'План адаптации' : 'ИПР'}</Button>},
+          {title: 'Статус', render: (_, row) => ({active: 'Действует', completed: 'Завершён', cancelled: 'Отменён'})[row.status] ?? row.status},
+          {title: 'Прогресс', render: (_, row) => row.progress === null ? 'Не рассчитано' : row.progress.toFixed(1) + '%'},
+          {title: 'Актуализация', render: (_, row) => new Date(row.synced_at).toLocaleString('ru-RU')},
+        ]}/>
     </Card>
     {(data.can_self || data.can_assess) && <PersonTests request={request} employee={employee} canSelf={data.can_self} canAssess={data.can_assess}/>}
     {(data.can_self || data.can_assess) && <PersonLearning request={request} employee={employee}/>}

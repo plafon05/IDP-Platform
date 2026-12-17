@@ -162,7 +162,15 @@ func (a *app) talentProfile(w http.ResponseWriter, r *http.Request, allowed acce
 		problem(w, r, err)
 		return
 	}
-	respond(w, 200, map[string]any{"employee_id": employee, "personnel": position, "current": current, "target": target,
+	var plans json.RawMessage
+	err = tx.QueryRow(ctx, `SELECT coalesce(jsonb_agg(to_jsonb(p) ORDER BY occurred_at DESC,plan_id),'[]') FROM (
+ SELECT plan_id,adaptation,status,progress,occurred_at,synced_at FROM development_projection WHERE employee_id=$1 AND status<>'draft'
+ ORDER BY occurred_at DESC,plan_id LIMIT 50) p`, employee).Scan(&plans)
+	if err != nil {
+		problem(w, r, err)
+		return
+	}
+	respond(w, 200, map[string]any{"development": plans, "employee_id": employee, "personnel": position, "current": current, "target": target,
 		"goal_revision": goalRevision, "transitions": transitions, "can_self": allowed.CanSelf, "can_assess": allowed.CanAssess})
 }
 

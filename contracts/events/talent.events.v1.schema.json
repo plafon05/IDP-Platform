@@ -930,6 +930,54 @@
           }
         }
       }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "talent.reserve_decision_changed.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "decision_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "profile_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "author_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "profile_version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "included": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "decision_id",
+            "employee_id",
+            "profile_id",
+            "author_id",
+            "profile_version",
+            "revision",
+            "included"
+          ]
+        }
+      }
     }
   ]
 }

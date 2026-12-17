@@ -92,7 +92,8 @@ func (a *app) applyEvent(ctx context.Context, tx pgx.Tx, message kafka.Message) 
 	if err := kafkaconsumer.CheckVersion(event.Type,
 		"employee.hired.v1", "employee.updated.v1", "employee.deactivated.v1", "employee.organization_changed.v1",
 		"development.test_assignment_requested.v1", "development.test_assignment_updated.v1", "development.test_assignment_cancelled.v1",
-		"development.competency_rule_triggered.v1"); err != nil {
+		"development.competency_rule_triggered.v1",
+		"development.plan_updated.v1", "development.adaptation_assigned.v1", "development.adaptation_updated.v1", "development.adaptation_completed.v1", "development.adaptation_cancelled.v1"); err != nil {
 		return err
 	}
 	tag, err := tx.Exec(ctx, "INSERT INTO processed_events(event_id) VALUES($1) ON CONFLICT DO NOTHING", event.ID)
@@ -117,6 +118,8 @@ func (a *app) applyEvent(ctx context.Context, tx pgx.Tx, message kafka.Message) 
 		err = putDepartment(ctx, tx, payload)
 	case "development.test_assignment_requested.v1", "development.test_assignment_updated.v1", "development.test_assignment_cancelled.v1":
 		err = applyTestAssignment(ctx, tx, event)
+	case "development.plan_updated.v1", "development.adaptation_assigned.v1", "development.adaptation_updated.v1", "development.adaptation_completed.v1", "development.adaptation_cancelled.v1":
+		err = projectDevelopment(ctx, tx, event)
 	case "development.competency_rule_triggered.v1":
 		err = a.applyCompetencyRule(ctx, tx, event)
 	}
@@ -145,7 +148,7 @@ func newEventBus() (*eventBus, error) {
 
 func (a *app) runWorkers(ctx context.Context, bus *eventBus, streams ...*kafkaconsumer.Stream) {
 	var workers sync.WaitGroup
-	workers.Add(2 + len(streams))
+	workers.Add(3 + len(streams))
 	if a.lms != nil {
 		workers.Add(1)
 		go func() { defer workers.Done(); a.syncLMS(ctx) }()
@@ -155,6 +158,7 @@ func (a *app) runWorkers(ctx context.Context, bus *eventBus, streams ...*kafkaco
 	}
 	go func() { defer workers.Done(); a.relay(ctx, bus) }()
 	go func() { defer workers.Done(); a.syncSnapshots(ctx, bus) }()
+	go func() { defer workers.Done(); a.syncDevelopment(ctx) }()
 	workers.Wait()
 	bus.transport.CloseIdleConnections()
 }

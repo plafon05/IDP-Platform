@@ -19,6 +19,7 @@ export type TalentProfile = {
   current: PositionReport | null; target: PositionReport | null; goal_revision: number;
   transitions: (ProfileRef & { name: string; description: string })[];
   can_self: boolean; can_assess: boolean;
+  development: { plan_id: string; adaptation: boolean; status: string; progress: number | null; occurred_at: string; synced_at: string }[];
 };
 export type AssessmentMode = 'self' | 'pending' | 'final' | 'rejected';
 export type HistoryRecord = {

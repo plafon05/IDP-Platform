@@ -52,7 +52,7 @@ func (a *app) talentScope(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, 403, "FORBIDDEN")
 			return
 		}
-		writeJSON(w, 200, map[string]any{"catalog_admin": admin, "actor_id": i.EmployeeID, "is_manager": has(i, "manager")})
+		writeJSON(w, 200, map[string]any{"catalog_admin": admin, "actor_id": i.EmployeeID, "is_manager": has(i, "manager"), "is_hr": has(i, "hr_admin")})
 		return
 	}
 
@@ -72,7 +72,7 @@ func (a *app) talentScope(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 403, "FORBIDDEN")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"actor_id": i.EmployeeID, "revision": revision, "can_self": self && active && has(i, "employee"), "can_assess": manages && active})
+	writeJSON(w, 200, map[string]any{"actor_id": i.EmployeeID, "revision": revision, "can_self": self && active && has(i, "employee"), "can_assess": manages && active, "can_reserve": hrScope && active, "can_read_reserve": hrScope || manages})
 }
 
 func (a *app) developmentScope(w http.ResponseWriter, r *http.Request) {

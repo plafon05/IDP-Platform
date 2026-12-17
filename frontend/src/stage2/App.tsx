@@ -1,3 +1,4 @@
+import { Reserve } from '../talent/Reserve';
 import { useState } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useMutation } from '@tanstack/react-query';
 import { Alert, Button, Card, Checkbox, ConfigProvider, Form, Input, Layout, Select, Space, Spin, Table, Typography } from 'antd';
@@ -222,7 +223,10 @@ function Workspace({ config }: { config: AuthConfig }) {
       {user.roles.includes('hr_admin') && <Button onClick={() => setPage('talentCatalog')}>Справочники развития</Button>}
       {(user.roles.includes('hr_admin') || user.roles.includes('manager')) && <Button onClick={() => setPage('employees')}>{user.roles.includes('hr_admin') ? 'Сотрудники' : 'Команда'}</Button>}
       {user.roles.includes('hr_admin') && <><Button onClick={() => setPage('departments')}>Оргструктура</Button><Button onClick={() => setPage('positions')}>Кадровые должности</Button></>}
+      {(user.roles.includes('manager') || user.roles.includes('hr_admin')) &&
+        <Button onClick={() => setPage('reserve')}>Кадровый резерв</Button>}
       {integrations && <Button onClick={() => setPage('integrations')}>Интеграции</Button>}</Space>
+    {page === 'reserve' && (user.roles.includes('manager') || user.roles.includes('hr_admin')) && <Reserve request={api} canConfigure={integrations}/> }
     {page === 'development' && <Development key="idp" request={api} user={user} />}
     {page === 'notice-plan' && noticePlan && <Development key={noticePlan} request={api} user={user} initialPlan={noticePlan}/>}
     {page === 'adaptation' && <Development key="adaptation" request={api} user={user} initialTab={integrations?'adaptation-templates':'adaptation'}/>}
@@ -234,7 +238,7 @@ function Workspace({ config }: { config: AuthConfig }) {
     }} />}{page === 'departments' && <Departments request={api} canManage={integrations} />}{page === 'positions' && <Positions request={api} canManage={integrations} />}
     {page === 'integrations' && integrations && <Integrations request={api} />}
     {page === 'talentCatalog' && <TalentCatalog request={api} />}
-    {page === 'talent' && talentEmployee && <PersonTalent key={talentEmployee.id} request={api} employee={talentEmployee.id} name={talentEmployee.name} />}
+    {page === 'talent' && talentEmployee && <PersonTalent key={talentEmployee.id} request={api} employee={talentEmployee.id} name={talentEmployee.name} openPlan={id=>{setNoticePlan(id);setPage("notice-plan");}} />}
   </Layout.Content></Layout>;
 }
 function ConfiguredApp() {
