@@ -49,7 +49,11 @@ async function run() {
   const id = fixture.participant.id;
   const view = '/analytics/overview';
   const personal = view + '?employee_id=' + id;
-  const first = await until(() => manager(personal), result => !result.partial, 'History bootstrap and Kafka readiness');
+  const first = await until(() => manager(personal), result => !result.partial &&
+    result.adaptation.plans.cancelled >= 1 &&
+    ['final', 'reserve'].every(kind => result.history.some(event => event.kind === kind)) &&
+    result.history.some(event => event.kind === 'reserve' && !event.payload.included),
+  'History bootstrap and fixture events reached Analytics');
   assert(first.updated_at && first.sources.every(source=>source.seeded_at));
   assert.equal(first.employees.length,1);
   assert(first.adaptation.plans.cancelled >= 1);
