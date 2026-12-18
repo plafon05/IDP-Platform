@@ -24,6 +24,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"idp-platform/employee/internal/domain"
 )
@@ -480,7 +481,12 @@ func (a *app) consume(w http.ResponseWriter, r *http.Request) {
 		var old string
 		err = tx.QueryRow(r.Context(), "SELECT email FROM accounts WHERE id=$1 FOR UPDATE", account).Scan(&old)
 		if err == nil {
-			_, err = tx.Exec(r.Context(), "UPDATE accounts SET email=$2,pending_email=NULL WHERE id=$1 AND pending_email=$2", account, email)
+			var updated pgconn.CommandTag
+			updated, err = tx.Exec(r.Context(), "UPDATE accounts SET email=$2,pending_email=NULL WHERE id=$1 AND pending_email=$2", account, email)
+			if err == nil && updated.RowsAffected() == 0 {
+				fail(w, r, 400, "INVALID_CHALLENGE")
+				return
+			}
 		}
 		if err == nil {
 			payload, _ := json.Marshal(map[string]any{"recipient": old, "subject": "IDP Platform — адрес изменён", "body": "Подтверждён новый адрес электронной почты.", "expires_at": time.Now().Add(time.Hour)})

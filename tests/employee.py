@@ -2,6 +2,7 @@
 import concurrent.futures
 import http.cookiejar
 import json
+import os
 import re
 import secrets
 import time
@@ -9,7 +10,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-BASE = "http://localhost:8081"
+BASE = os.environ.get("EMPLOYEE_TEST_ORIGIN", "http://localhost:8081")
+MAILPIT = os.environ.get("EMPLOYEE_TEST_MAILPIT", "http://localhost:8026")
 
 class Client:
     def __init__(self):
@@ -44,12 +46,12 @@ class Client:
 
 def mail_token(email, purpose):
     for _ in range(60):
-        with urllib.request.urlopen("http://localhost:8026/api/v1/messages") as response:
+        with urllib.request.urlopen(MAILPIT+"/api/v1/messages") as response:
             messages = json.load(response).get("messages", [])
         for message in messages:
             if not any(target["Address"] == email for target in message.get("To", [])):
                 continue
-            with urllib.request.urlopen("http://localhost:8026/api/v1/message/"+message["ID"]) as response:
+            with urllib.request.urlopen(MAILPIT+"/api/v1/message/"+message["ID"]) as response:
                 body = json.load(response)["Text"]
             found = re.search("/"+purpose+r"#token=([A-Za-z0-9_-]+)", body)
             if found:
@@ -57,7 +59,7 @@ def mail_token(email, purpose):
         time.sleep(1)
     raise AssertionError("mail delivery timed out")
 
-credentials = json.loads(Path("/tmp/idp-test-credentials.json").read_text())
+credentials = json.loads(Path(os.environ.get("EMPLOYEE_TEST_CREDENTIALS", "/tmp/idp-test-credentials.json")).read_text())
 hr = Client()
 hr.login(credentials["email"], credentials["password"])
 me, headers = hr.call("/me", headers={"X-Request-ID": "client-controlled"})
@@ -130,7 +132,13 @@ employee_client.login(email,password)
 # Confirm a new contact, preserving old login until confirmation.
 employee_client.login(email,password)
 new_email = "changed-"+suffix+"@example.test"
+superseded_email = "superseded-"+suffix+"@example.test"
+employee_client.call("/me/email", {"email":superseded_email,"password":password}, expected=202)
+superseded = mail_token(superseded_email,"confirm-email")
 employee_client.call("/me/email", {"email":new_email,"password":password}, expected=202)
+anonymous.call("/auth/confirm-email",{"token":superseded,"password":""},expected=400)
+profile, _ = employee_client.call("/me")
+assert profile["email"] == email
 new_client=Client()
 new_client.call("/auth/login", {"email":new_email,"password":password}, expected=401)
 confirmation=mail_token(new_email,"confirm-email")
@@ -190,6 +198,8 @@ scoped.call("/departments",{"name":"Запрещено"},expected=403)
 # Check expiration and propagation through Gateway -> Employee -> Kafka -> Notification.
 import subprocess
 compose=["docker","compose","--env-file",".env.bootstrap","-f","docker-compose.yml"]
+if override := os.environ.get("EMPLOYEE_TEST_COMPOSE_OVERRIDE"):
+    compose.extend(["-f",override])
 def sql(service,query,variables=()):
     command=compose+["exec","-T",service+"-db","psql","-U","postgres","-d",service.replace("-","_"),"-At","-v","ON_ERROR_STOP=1"]
     for name,value in variables:
