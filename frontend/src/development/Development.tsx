@@ -136,19 +136,25 @@ function applicableContent(content: Content): Content {
 }
 
 type Revision = { revision?: number; version?: number; actor_id?: string; author_id?: string; occurred_at: string; action?: string; reason: string; content?: Content; snapshot?: Plan };
-function HistoryView({ value, catalog }: { value: unknown; catalog?: Catalog }) {
+function planTime(value: string, timeZone: string) {
+  return new Date(value).toLocaleString('ru-RU', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+  });
+}
+
+function HistoryView({ value, timeZone, catalog }: { value: unknown; timeZone: string; catalog?: Catalog }) {
   if (Array.isArray(value)) return <Table<Revision> rowKey={row => String(row.revision || row.version)} dataSource={value as Revision[]} columns={[
     { title: 'Версия', render: (_, row) => row.revision || row.version },
     { title: 'Автор', render: (_, row) => row.actor_id || row.author_id },
-    { title: 'Время (Europe/Moscow)', render: (_, row) => new Date(row.occurred_at).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }) },
+    { title: 'Время (' + timeZone + ')', render: (_, row) => planTime(row.occurred_at, timeZone) },
     { title: 'Изменение', render: (_,row) => ({create:'Создание',edit:'Правка содержания',share:'Доступ к черновику',assign:'Назначение',complete:'Завершение',cancel:'Отмена',submit:'Результат',review:'Проверка результата',comment:'Комментарий',proposal:'Предложение'} as Record<string,string>)[row.action || ''] || 'Версия программы' }, { title: 'Причина', dataIndex: 'reason' },
   ]} expandable={{ expandedRowRender: row => {
     const content = row.snapshot?.content || row.content;
     return <><p>{content?.title}</p><p>{content?.goals}</p>{content?.stages.map(stage => <div key={stage.id}><strong>{stage.title}</strong>{stage.tasks.map(task => <p key={task.id}>{task.title} · вес {task.weight} · {status[task.status || 'not_started']} · {task.instructions}</p>)}</div>)}</>;
   } }} />;
   const basis = value as { captured_at?: string; career_goal?: { started_at: string }; current?: { name: string; version: number; gap: { competency_id: string; level: number; final: number | null; status: string; delta: number | null }[] }; target?: { name: string; version: number; gap: { competency_id: string; level: number; final: number | null; status: string; delta: number | null }[] } };
-  return <><p>Снимок от {basis.captured_at && new Date(basis.captured_at).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })} (Europe/Moscow)</p>
-    {basis.career_goal && <p>Карьерная цель действует с {new Date(basis.career_goal.started_at).toLocaleDateString('ru-RU')}</p>}
+  return <><p>Снимок от {basis.captured_at && planTime(basis.captured_at, timeZone)} ({timeZone})</p>
+    {basis.career_goal && <p>Карьерная цель действует с {new Date(basis.career_goal.started_at).toLocaleDateString('ru-RU', { timeZone })}</p>}
     {[basis.current, basis.target].map((profile, index) => profile && <Card key={index} title={profile.name + ' · версия ' + profile.version}>
       {profile.gap.map(gap => <p key={gap.competency_id}>{catalog?.competencies.find(c => c.id === gap.competency_id)?.name || gap.competency_id} · требуется {gap.level} · окончательный уровень {gap.final ?? 'Не оценена'} · {gap.status === 'not_assessed' ? 'Сначала нужна оценка' : gap.status === 'deficit' ? 'Дефицит ' + gap.delta : 'Требование выполнено'}</p>)}
     </Card>)}
@@ -168,7 +174,7 @@ export function Development({ request, user, initialPlan, initialTab, planScope 
   const [selected, setSelected] = useState<string | undefined>(initialPlan);
   const [tab,setTab]=useState(initialTab||"plans");
   const [editor, setEditor] = useState<{ kind: 'program' | 'plan'; value?: Program | Plan }>();
-  const [history, setHistory] = useState<unknown>();
+  const [history, setHistory] = useState<{value: unknown; timeZone: string}>();
   const [form] = Form.useForm();
   const [commandForm] = Form.useForm();
   const [task, setTask] = useState<Task>();
@@ -238,7 +244,7 @@ export function Development({ request, user, initialPlan, initialTab, planScope 
           { title: 'Доступ', render: (_, row) => row.archived ? 'Архивирована' : row.published ? 'Общая библиотека' : 'Личный архив' },
           { title: 'Действия', render: (_, row) => <Space wrap>
             {row.author_id === user.employee_id && !row.archived && <Button onClick={() => open('program', row)}>Редактировать ПР</Button>}
-            <Button onClick={() => void request('/development/programs/' + row.id + '/versions').then(setHistory).catch(setFileError)}>Версии ПР</Button>
+            <Button onClick={() => void request('/development/programs/' + row.id + '/versions').then(value => setHistory({value, timeZone: row.content.time_zone || 'UTC'})).catch(setFileError)}>Версии ПР</Button>
             {!row.archived && (row.author_id === user.employee_id || user.roles.includes('hr_admin') && row.published) && <>
               <Button onClick={() => mutation.mutate({ path: '/development/programs/' + row.id + '/commands', body: { action: row.published ? 'unpublish' : 'publish', expected_revision: row.version } })}>{row.published ? 'Снять с публикации' : 'Опубликовать'}</Button>
               <Button danger onClick={() => Modal.confirm({ title: 'Архивировать «' + row.content.title + '»?', okText: 'Архивировать', cancelText: 'Отмена', onOk: () => mutation.mutateAsync({ path: '/development/programs/' + row.id + '/commands', body: { action: 'archive', expected_revision: row.version } }) })}>Архивировать</Button>
@@ -253,8 +259,8 @@ export function Development({ request, user, initialPlan, initialTab, planScope 
       <Typography.Paragraph>{p.content.start_date} — {p.content.end_date} · {p.content.time_zone || 'UTC'}</Typography.Paragraph>
       <Space wrap>
         <Button onClick={() => void detail.refetch()}>Обновить ИПР</Button>
-        <Button onClick={() => void request('/development/plans/' + p.id + '/history').then(setHistory).catch(setFileError)}>{p.hire_id?'История ПА':'История ИПР'}</Button>
-        {p.basis != null && <Button onClick={() => setHistory(p.basis)}>Основание из Talent</Button>}
+        <Button onClick={() => void request('/development/plans/' + p.id + '/history').then(value => setHistory({value, timeZone: p.content.time_zone || 'UTC'})).catch(setFileError)}>{p.hire_id?'История ПА':'История ИПР'}</Button>
+        {p.basis != null && <Button onClick={() => setHistory({value: p.basis, timeZone: p.content.time_zone || 'UTC'})}>Основание из Talent</Button>}
         {detail.data.can_manage && !closed && <>
           <Button onClick={() => open('plan', p)}>{p.hire_id?'Изменить ПА':'Изменить ИПР'}</Button>
           {p.status === 'draft' && <><Button onClick={() => act('share', { shared: !p.shared })}>{p.shared ? 'Скрыть черновик' : 'Предоставить черновик'}</Button><Button type="primary" onClick={() => act('assign')}>Назначить</Button></>}
@@ -288,7 +294,7 @@ export function Development({ request, user, initialPlan, initialTab, planScope 
         void request('/development/plans/' + p.id + '/attachments', data).then(refresh).catch(setFileError); return false;
       }}><Button>Загрузить вложение</Button></Upload>}
       <Typography.Title level={5}>Комментарии и предложения</Typography.Title>
-      {detail.data.comments.map(c => <p key={c.id}>{c.kind === 'proposal' ? 'Предложение' : c.kind === 'review' ? 'Решение руководителя' : 'Комментарий'} · {new Date(c.occurred_at).toLocaleString('ru-RU')} · {c.body}</p>)}
+      {detail.data.comments.map(c => <p key={c.id}>{c.kind === 'proposal' ? 'Предложение' : c.kind === 'review' ? 'Решение руководителя' : 'Комментарий'} · {planTime(c.occurred_at, p.content.time_zone || 'UTC')} ({p.content.time_zone || 'UTC'}) · {c.body}</p>)}
       {!closed && (detail.data.can_manage || detail.data.can_submit) && <Form name="plan-comment" onFinish={values => act(values.kind, { body: values.body })} initialValues={{ kind: 'comment' }}>
         <Form.Item name="kind"><Select options={[{ value: 'comment', label: 'Комментарий' }, { value: 'proposal', label: 'Предложение изменения' }]} /></Form.Item>
         <Form.Item name="body" rules={rules}><Input.TextArea aria-label="Текст комментария" /></Form.Item>
@@ -338,7 +344,7 @@ export function Development({ request, user, initialPlan, initialTab, planScope 
       </Form>
     </Modal>
     <Modal open={history !== undefined} title="История и сохранённые основания" width={850} footer={null} onCancel={() => setHistory(undefined)}>
-      <HistoryView value={history} catalog={catalog.data} />
+      {history && <HistoryView {...history} catalog={catalog.data} />}
     </Modal>
   </Space>;
 }
