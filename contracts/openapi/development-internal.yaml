@@ -37,7 +37,7 @@ paths:
     servers: [{url: 'http://employee:8080'}]
     post:
       summary: Current actor and optional target scope for Development
-      description: 'Uses DEVELOPMENT_EMPLOYEE_TOKEN. Actor audience development-plan; audience talent is permitted only for the delegated program catalog. Managers may manage current active direct reports; self is read/submit only; HR is read within its organizational scope.'
+      description: 'Uses DEVELOPMENT_EMPLOYEE_TOKEN and actor audience development-plan. The catalog service accepts a separate assertion scoped to catalog:read. Managers may manage current active direct reports; self is read/submit only; HR is read within its organizational scope.'
       requestBody:
         required: true
         content:
@@ -84,7 +84,7 @@ paths:
     servers: [{url: 'http://development-plan:8080'}]
     get:
       summary: Read Development-owned program catalog from Talent
-      description: 'TALENT_DEVELOPMENT_TOKEN with actor audience talent; live Employee scope is revalidated. Same visibility as the public library: own archive and currently published programs. No private archive access for HR. Version and content are returned for selection, not automatic recommendation. Search combines filters.'
+      description: 'Requires TALENT_DEVELOPMENT_TOKEN and the dedicated Gateway assertion with audience development-plan and scope catalog:read. Employee revalidates current scope. The catalog keeps the visibility of the public library, including the owner archive and currently published programs. For employee recommendations only published programs are available.'
       parameters:
         - {in: query, name: q, schema: {type: string, maxLength: 200}}
         - {in: query, name: profile_id, schema: {type: string, format: uuid}}

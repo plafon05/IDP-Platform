@@ -92,9 +92,6 @@ func (a *app) developmentScope(w http.ResponseWriter, r *http.Request) {
 	}
 
 	i, err := a.assertedActor(r, "development-plan")
-	if errors.Is(err, errActorAssertion) {
-		i, err = a.assertedActor(r, "talent")
-	}
 	if err != nil {
 		// A valid assertion may refer to a revoked session or a disabled account.
 		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, errActorAssertion) {

@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"github.com/golang-jwt/jwt/v5"
 	"io"
 	"net/http"
 	"os"
@@ -30,16 +29,7 @@ func (a *app) register(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+api+"/plans/{id}/attachments", a.protected(false, a.upload))
 	mux.HandleFunc("GET "+api+"/plans/{id}/attachments/{attachment}", a.protected(false, a.download))
 	mux.HandleFunc("GET /internal/v1/program-catalog", func(w http.ResponseWriter, r *http.Request) {
-		if !serviceToken(r, "TALENT_DEVELOPMENT_TOKEN") {
-			problem(w, r, errAuth)
-			return
-		}
-		t, err := jwt.Parse(r.Header.Get("X-Actor-Assertion"), func(t *jwt.Token) (any, error) { return a.gatewayKey, nil }, jwt.WithValidMethods([]string{"RS256"}), jwt.WithIssuer("idp-gateway"), jwt.WithAudience("talent"), jwt.WithExpirationRequired())
-		if err != nil || t.Claims.(jwt.MapClaims)["request_id"] != r.Header.Get("X-Request-ID") {
-			problem(w, r, errAuth)
-			return
-		}
-		allowed, err := a.scopeWithCredential(r, "TALENT_DEVELOPMENT_TOKEN", "talent")
+		allowed, err := a.scopeWithCredential(r, "TALENT_DEVELOPMENT_TOKEN", "catalog:read")
 		if err != nil {
 			problem(w, r, err)
 			return

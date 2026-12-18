@@ -28,3 +28,22 @@ func TestCorrelationReplacesClientIdentity(t *testing.T) {
 		first = id
 	}
 }
+
+func TestCatalogDelegationRoutes(t *testing.T) {
+	for _, tc := range []struct {
+		method string
+		path   string
+		want   bool
+	}{
+		{"GET", "/api/v1/talent/program-catalog", true},
+		{"GET", "/api/v1/talent/people/employee-id/recommendations", true},
+		{"POST", "/api/v1/talent/program-catalog", false},
+		{"GET", "/api/v1/talent/people/employee-id", false},
+		{"GET", "/api/v1/talent/people/employee-id/recommendations/other", false},
+		{"GET", "/internal/v1/program-catalog", false},
+	} {
+		if got := needsCatalogAssertion(httptest.NewRequest(tc.method, tc.path, nil)); got != tc.want {
+			t.Errorf("%s %s: catalog delegation = %v, want %v", tc.method, tc.path, got, tc.want)
+		}
+	}
+}

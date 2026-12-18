@@ -88,7 +88,7 @@ func (a *app) fetchProgramCatalog(r *http.Request, query string) (json.RawMessag
 		return nil, 0, err
 	}
 	req.Header.Set("X-Service-Token", os.Getenv("TALENT_DEVELOPMENT_TOKEN"))
-	req.Header.Set("X-Actor-Assertion", r.Header.Get("X-Actor-Assertion"))
+	req.Header.Set("X-Actor-Assertion", r.Header.Get("X-Catalog-Assertion"))
 	req.Header.Set("X-Request-ID", r.Header.Get("X-Request-ID"))
 	resp, err := a.employee.Do(req)
 	if err != nil {

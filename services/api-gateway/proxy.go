@@ -90,6 +90,7 @@ func employeeProxy(key *rsa.PrivateKey) (http.Handler, error) {
 			}
 		}
 		r.Header.Del("X-Actor-Assertion")
+		r.Header.Del("X-Catalog-Assertion")
 		r.Header.Del("X-Service-Token")
 		r.Header.Del("X-Client-IP")
 		r.Header.Set("X-Service-Token", secret)
@@ -192,6 +193,16 @@ func employeeProxy(key *rsa.PrivateKey) (http.Handler, error) {
 				return
 			}
 			r.Header.Set("X-Actor-Assertion", signed)
+			if needsCatalogAssertion(r) {
+				claims["aud"] = "development-plan"
+				claims["scope"] = "catalog:read"
+				catalog, err := jwt.NewWithClaims(jwt.SigningMethodRS256, claims).SignedString(key)
+				if err != nil {
+					gatewayError(w, r, 503, "UNAVAILABLE")
+					return
+				}
+				r.Header.Set("X-Catalog-Assertion", catalog)
+			}
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/v1/development/") {
 			r.Header.Set("X-Service-Token", os.Getenv("DEVELOPMENT_GATEWAY_TOKEN"))
@@ -214,6 +225,23 @@ func employeeProxy(key *rsa.PrivateKey) (http.Handler, error) {
 		proxy.ServeHTTP(w, r)
 	}), nil
 }
+
+func needsCatalogAssertion(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	path := r.URL.Path
+	if path == "/api/v1/talent/program-catalog" {
+		return true
+	}
+	personPath, ok := strings.CutPrefix(path, "/api/v1/talent/people/")
+	if !ok {
+		return false
+	}
+	person, action, _ := strings.Cut(personPath, "/")
+	return person != "" && action == "recommendations"
+}
+
 func gatewayError(w http.ResponseWriter, r *http.Request, status int, code string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

@@ -148,21 +148,23 @@ func (a *app) employeeRequest(ctx context.Context, method, path string, payload 
 }
 
 func (a *app) scope(r *http.Request) (access, error) {
-	return a.scopeWithCredential(r, "DEVELOPMENT_GATEWAY_TOKEN", "development-plan")
+	return a.scopeWithCredential(r, "DEVELOPMENT_GATEWAY_TOKEN", "")
 }
-func (a *app) scopeWithCredential(r *http.Request, credential, audience string) (access, error) {
+func (a *app) scopeWithCredential(r *http.Request, credential, requiredScope string) (access, error) {
 	var allowed access
 	if !serviceToken(r, credential) {
 		return allowed, errAuth
 	}
 	assertion := r.Header.Get("X-Actor-Assertion")
 	token, err := jwt.Parse(assertion, func(_ *jwt.Token) (any, error) { return a.gatewayKey, nil },
-		jwt.WithValidMethods([]string{"RS256"}), jwt.WithIssuer("idp-gateway"), jwt.WithAudience(audience), jwt.WithExpirationRequired())
+		jwt.WithValidMethods([]string{"RS256"}), jwt.WithIssuer("idp-gateway"), jwt.WithAudience("development-plan"), jwt.WithExpirationRequired())
 	if err != nil {
 		return allowed, errAuth
 	}
 	claims := token.Claims.(jwt.MapClaims)
-	if claims["request_id"] != r.Header.Get("X-Request-ID") {
+	scope := claims["scope"]
+	if claims["request_id"] != r.Header.Get("X-Request-ID") ||
+		requiredScope == "" && scope != nil || requiredScope != "" && scope != requiredScope {
 		return allowed, errAuth
 	}
 	data := []byte("{}")
