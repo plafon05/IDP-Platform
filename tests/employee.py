@@ -5,6 +5,7 @@ import json
 import os
 import re
 import secrets
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -169,7 +170,7 @@ hr.call("/employees/"+employee["id"],update,method="PUT")
 hr.call("/employees/"+employee["id"],update,method="PUT",expected=409)
 employee_client.call("/me",expected=401)
 
-Path("/private/tmp/idp-last-correlation").write_text(create_headers["X-Request-ID"])
+(Path(tempfile.gettempdir()) / "idp-last-correlation").write_text(create_headers["X-Request-ID"])
 print("LOCAL auth, mail, replay, concurrency, scopes, contact confirmation, password changes and blocking passed")
 
 # A scoped HR sees only their department and cannot grant an organisation-wide role.
