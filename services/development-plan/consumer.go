@@ -28,7 +28,11 @@ func (a *app) stream(bus *eventBus, store *kafkaconsumer.Store, policy kafkacons
 
 func readEnvelope(message kafka.Message) (envelope, error) {
 	var event envelope
-	if json.Unmarshal(message.Value, &event) != nil || !uuid(event.ID) || !uuid(event.Aggregate) || string(message.Key) != event.Aggregate ||
+	if err := json.Unmarshal(message.Value, &event); err != nil {
+		return event, errInput
+	}
+	event.CorrelationID = kafkaconsumer.NormalizeEmployeeCorrelation(message.Topic, event.CorrelationID)
+	if !uuid(event.ID) || !uuid(event.Aggregate) || string(message.Key) != event.Aggregate ||
 		!strings.HasPrefix(event.Type, strings.TrimSuffix(message.Topic, "events.v1")) || event.CausationID != nil && !uuid(*event.CausationID) || event.Schema != 1 || event.Version < 1 || !uuid(event.CorrelationID) || event.OccurredAt.IsZero() {
 		return event, errInput
 	}

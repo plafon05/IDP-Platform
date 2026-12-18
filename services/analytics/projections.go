@@ -204,8 +204,12 @@ func (a *app) streams(store *kafkaconsumer.Store, policy kafkaconsumer.Policy) [
 
 func (a *app) applyEvent(ctx context.Context, tx pgx.Tx, message kafka.Message) error {
 	var event factEnvelope
+	if err := json.Unmarshal(message.Value, &event); err != nil {
+		return kafkaconsumer.ErrInvalid
+	}
+	event.Correlation = kafkaconsumer.NormalizeEmployeeCorrelation(message.Topic, event.Correlation)
 	source := sourceOf(message.Topic)
-	if json.Unmarshal(message.Value, &event) != nil || !uuid(event.ID) || !uuid(event.Correlation) ||
+	if !uuid(event.ID) || !uuid(event.Correlation) ||
 		!uuid(event.Aggregate) || event.Aggregate != string(message.Key) || event.Version < 1 || event.Schema != 1 ||
 		event.At.IsZero() || !strings.HasPrefix(event.Type, source+".") {
 		return kafkaconsumer.ErrInvalid
