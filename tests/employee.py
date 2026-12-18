@@ -94,10 +94,16 @@ second_token=mail_token(second_email,"activate")
 def consume(_):
     client=Client()
     request=urllib.request.Request(BASE+"/api/v1/auth/activate",data=json.dumps({"token":second_token,"password":secrets.token_urlsafe(24)}).encode(),headers={"Content-Type":"application/json","Origin":BASE})
-    try:
-        return client.opener.open(request).status
-    except urllib.error.HTTPError as error:
-        return error.code
+    for attempt in range(2):
+        try:
+            with client.opener.open(request) as response:
+                return response.status
+        except urllib.error.HTTPError as error:
+            code = error.code
+            error.close()
+            if code != 429 or attempt:
+                return code
+            time.sleep(61)
 with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
     assert sorted(executor.map(consume,range(2))) == [204,400]
 

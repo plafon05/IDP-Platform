@@ -7,9 +7,12 @@ async function run() {
   const fixture=JSON.parse(await readFile(process.env.STAGE6_FIXTURE || '/tmp/idp-stage6-fixture.json','utf8'));
   assert(fixture.lms_plan && fixture.source);
   const login=async account=>{
-    const response=await fetch(fixture.origin+'/api/v1/auth/login',{method:'POST',headers:{Origin:fixture.origin,'Content-Type':'application/json'},body:JSON.stringify(account)});
-    assert.equal(response.status,200);
-    return (await response.json()).access_token;
+    for(let attempt=0;attempt<2;attempt++){
+      const response=await fetch(fixture.origin+'/api/v1/auth/login',{method:'POST',headers:{Origin:fixture.origin,'Content-Type':'application/json'},body:JSON.stringify(account)});
+      if(response.status===429 && attempt===0){await response.text();await wait(61000);continue;}
+      assert.equal(response.status,200);
+      return (await response.json()).access_token;
+    }
   };
   const token=await login({email:fixture.manager.email,password:fixture.manager.password});
   const call=async(path,body)=>{

@@ -3,6 +3,7 @@ const { chromium } = require('playwright');
 const fs = require('node:fs/promises');
 const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
+const { setTimeout: wait } = require('node:timers/promises');
 
 (async () => {
   const base = process.env.BROWSER_TEST_ORIGIN || 'http://localhost:8081';
@@ -21,8 +22,19 @@ const assert = require('node:assert/strict');
   async function login(email,password) {
     await page.getByLabel('Электронная почта',{exact:true}).fill(email);
     await page.getByLabel('Пароль',{exact:true}).fill(password);
-    await page.getByRole('button',{name:'Войти',exact:true}).click();
+    await authSubmit('/auth/login', 'Войти', 200);
     await page.getByRole('button',{name:'Мой профиль',exact:true}).waitFor({timeout:15000});
+  }
+  async function authSubmit(path, button, expected) {
+    for (let attempt=0;attempt<2;attempt++) {
+      const [response] = await Promise.all([
+        page.waitForResponse(result => new URL(result.url()).pathname === '/api/v1'+path),
+        page.getByRole('button',{name:button,exact:true}).click(),
+      ]);
+      if (response.status() === 429 && attempt === 0) { await wait(61000); continue; }
+      assert.equal(response.status(),expected,path);
+      return;
+    }
   }
   try {
     await page.goto(base);
@@ -64,7 +76,7 @@ const assert = require('node:assert/strict');
     await page.waitForFunction(() => location.hash === '');
     const password = crypto.randomBytes(24).toString('base64url');
     await page.getByLabel('Пароль — от 12 до 128 символов',{exact:true}).fill(password);
-    await page.getByRole('button',{name:'Подтвердить',exact:true}).click();
+    await authSubmit('/auth/activate', 'Подтвердить', 204);
     await page.getByText('Данные сохранены. Войдите в аккаунт.',{exact:true}).waitFor();
     await page.getByRole('link',{name:'Перейти ко входу'}).click();
     await login(email,password);
