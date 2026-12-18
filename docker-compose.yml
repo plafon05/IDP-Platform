@@ -351,7 +351,9 @@ services:
     volumes:
       - kafka-data:/var/lib/kafka/data
   minio:
-    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    build:
+      context: ./deploy/bootstrap/storage
+      target: minio
     command: server /data
     environment:
       MINIO_ROOT_USER: ${BOOTSTRAP_MINIO_USER:?Set BOOTSTRAP_MINIO_USER}
@@ -359,7 +361,9 @@ services:
     volumes:
       - minio-data:/data
   storage-init:
-    image: minio/mc:RELEASE.2025-08-13T08-35-41Z
+    build:
+      context: ./deploy/bootstrap/storage
+      target: mc
     environment:
       REPORT_MINIO_USER: ${REPORT_MINIO_USER:?Set REPORT_MINIO_USER}
       REPORT_MINIO_PASSWORD: ${REPORT_MINIO_PASSWORD:?Set REPORT_MINIO_PASSWORD}
