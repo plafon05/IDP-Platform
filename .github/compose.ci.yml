@@ -1,0 +1,14 @@
+# Only for the disposable CI project. Production and LOCAL ports are unchanged.
+services:
+  employee-db:
+    ports: ["127.0.0.1:18101:5432"]
+  talent-db:
+    ports: ["127.0.0.1:18102:5432"]
+  talent:
+    ports: ["127.0.0.1:18095:8080"]
+  development-plan:
+    ports: ["127.0.0.1:18096:8080"]
+  notification:
+    ports: ["127.0.0.1:18097:8080"]
+  analytics:
+    ports: ["127.0.0.1:18098:8080"]

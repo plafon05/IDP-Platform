@@ -108,7 +108,11 @@ def replace(service, row, key, corrected, before=()):
         data=json.dumps({"key": key, "value": corrected, "before": [{"key": k, "value": v} for k, v in before]}))
 
 
-for service in ("talent", "development-plan", "notification"):
+analytics_enabled = bool(os.environ.get("KAFKA_RECOVERY_ANALYTICS_URL"))
+services = ["talent", "development-plan", "notification"]
+if analytics_enabled:
+    services.append("analytics")
+for service in services:
     until(lambda: status(service) == 200, f"{service} initial readiness")
 
 
@@ -145,6 +149,19 @@ until(lambda: sql("talent", f"""SELECT last_offset FROM kafka_consumer_progress
 assert sql("talent", f"SELECT count(*) FROM processed_events WHERE event_id IN ('{prerequisite['event_id']}','{original['event_id']}','{later['event_id']}')") == "3"
 until(lambda: status("talent") == 200, "Talent ready after ordered replay")
 print("Talent personnel: permanent error, committed quarantine, restart, rejected replay, repair and dependent order passed")
+
+if analytics_enabled:
+    group = "analytics-employee-v1"
+    blocked = until(lambda: pending("analytics", group), "Analytics quarantine for the same personnel event")
+    assert blocked["code"] == "invalid_message"
+    until(lambda: status("analytics") == 503, "Analytics readiness reflects its own quarantine")
+    inspect_offset(group, blocked)
+    facts = f"FROM analytics_facts WHERE kind='department' AND object_key='{department}'"
+    assert sql("analytics", "SELECT count(*) " + facts) == "0"
+    replace("analytics", blocked, department, original, before=[(department, prerequisite)])
+    until(lambda: sql("analytics", "SELECT count(*) " + facts) == "3", "Analytics repaired projection and consumed the stored successor")
+    until(lambda: status("analytics") == 200, "Analytics ready after ordered replay")
+    print("Analytics personnel: independent quarantine, ordered repair and deduplicated facts passed")
 
 
 temporary_department = uid()

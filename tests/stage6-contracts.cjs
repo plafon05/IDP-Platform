@@ -6,14 +6,16 @@ const fs=require('node:fs');
 const {randomUUID}=require('node:crypto');
 
 async function run() {
-  const openapi=['talent.json','development-plan.json','talent-internal.yaml','development-internal.yaml','lms-pull.json','foundation.json'];
+  const openapi=fs.readdirSync('contracts/openapi').filter(file=>/\.(json|ya?ml)$/.test(file));
   for(const file of openapi) await SwaggerParser.validate('contracts/openapi/'+file);
   const ajv=new Ajv({strict:false,allErrors:true});
   addFormats(ajv);
   const read=name=>JSON.parse(fs.readFileSync('contracts/events/'+name));
-  ajv.addSchema(read('envelope.v1.schema.json'),'envelope.v1.schema.json');
-  const dev=ajv.compile(read('development.events.v1.schema.json'));
-  const talent=ajv.compile(read('talent.events.v1.schema.json'));
+  const events=fs.readdirSync('contracts/events').filter(file=>file.endsWith('.schema.json'));
+  for(const file of events) ajv.addSchema(read(file),file);
+  for(const file of events) assert(ajv.getSchema(file),file);
+  const dev=ajv.getSchema('development.events.v1.schema.json');
+  const talent=ajv.getSchema('talent.events.v1.schema.json');
   const date=new Date().toISOString();
   const data={assignment_id:randomUUID(),employee_id:randomUUID(),assigned_by:randomUUID(),test_version_id:randomUUID(),
     deadline:date,duration:600,task_revision:1,plan_id:randomUUID(),task_id:randomUUID()};

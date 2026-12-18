@@ -71,10 +71,12 @@ async function run() {
       await reader.cancel();
     }
   }
+  const ci = process.env.GITHUB_ACTIONS === 'true' && process.env.COMPOSE_PROJECT_NAME === 'idp-kafka-recovery-ci';
+  const project = ci ? 'idp-kafka-recovery-ci' : 'idp-stage7-verify';
   const composeOptions = process.env.STAGE7_COMPOSE_ENV && process.env.STAGE7_COMPOSE_OVERRIDE
     ? ['compose', '--env-file', process.env.STAGE7_COMPOSE_ENV, '-f', 'docker-compose.yml',
-      '-f', process.env.STAGE7_COMPOSE_OVERRIDE, '-p', 'idp-stage7-verify'] : null;
-  const isolated = /^http:\/\/(localhost|127\.0\.0\.1):18073$/.test(origin);
+      '-f', process.env.STAGE7_COMPOSE_OVERRIDE, '-p', project] : null;
+  const isolated = ci ? origin === 'http://localhost:8081' : /^http:\/\/(localhost|127\.0\.0\.1):18073$/.test(origin);
   const compose = (...args) => {
     assert(isolated && composeOptions, 'SMTP and database fault checks require the isolated Stage 7 Compose project');
     return execFileSync('docker', [...composeOptions, ...args], { encoding: 'utf8' }).trim();

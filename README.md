@@ -14,6 +14,8 @@ curl --fail http://localhost:8081/health/ready
 
 Приложение — http://localhost:8081, почта Mailpit — http://localhost:8026. .env.bootstrap имеет права 0600 и исключён из Git. Ключи находятся в исключённом каталоге .secrets. Сохраните конфигурацию и ключи для повторного запуска существующих томов. Изменение env само по себе не меняет пароль уже созданной PostgreSQL-роли.
 
+Compose собирает MinIO и `mc` из архивов официальных релизов. Dockerfile фиксирует SHA-256 архивов и digest базовых образов. Для первой сборки нужны доступ к GitHub и Go module proxy. Том `minio-data` и настройки доступа сохраняются при обновлении. [MinIO](https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z) · [MinIO Client](https://github.com/minio/mc/releases/tag/RELEASE.2025-08-13T08-35-41Z)
+
 Для первого HR выполните одноразовую установку. Пароль пользователь устанавливает через письмо в Mailpit.
 
 ```sh
@@ -64,7 +66,9 @@ npm install --prefix /tmp/idp-browser-tests playwright@1.58.2
 NODE_PATH=/tmp/idp-browser-tests/node_modules node tests/browser.cjs
 ```
 
-Браузерный тест использует отдельный профиль Chromium и проверяет создание сотрудника, письмо, активацию, вход и запрет чужих данных. В CI эти проверки выполняются на чистом стеке. OpenAPI — contracts/openapi, схемы событий — contracts/events. sqlc 1.29.0 генерируется по sqlc.yaml каждого предметного сервиса.
+Обычный CI на чистом стеке проверяет сборку, race и vet, генерацию SQL, контракты, миграции, LOCAL, кадровые данные, ПР и ИПР, тестирование и LMS с HTTPS-фикстурой, адаптацию, уведомления, кадровый резерв, аналитику, приватные отчёты и Kafka-карантин. Браузерные проверки работают в отдельных профилях Chromium. Перед публикацией релизных образов выполняется тот же обязательный workflow.
+
+Для расширенной проверки выберите **Actions → CI → Run workflow** с параметром **operational**. Он добавляет остановку и восстановление SMTP и Analytics, отзыв действующего SSE-доступа, повтор событий, восстановление lease и очистку просроченных отчётов. Нагрузку, длительные измерения доступности и комплексное восстановление по ARCHITECTURE §16 проверяют отдельно на выделенном стенде.
 
 ```sh
 docker compose --env-file .env.bootstrap -f docker-compose.yml logs --tail=50
@@ -227,7 +231,7 @@ docker compose --env-file .env.bootstrap exec -T notification /server kafka-quar
 
 После подачи команды проверьте `list`, readiness и предметное состояние. `disposition` и `resolved_at` фиксируют результат. При ошибке оператора `last_replay_code` показывает причину последней попытки. Кадровые снимки Employee могут восстановить актуальные строки Talent, однако открытый карантин требует отдельного решения. При утрате данных из-за retention используйте сохранённые исходные события, снимок владельца или резервную копию. Штатная переобработка карантина продолжается с текущего broker offset.
 
-Изолированный прогон выполняется командой `python3 tests/kafka-quarantine.py`. Используйте Compose-проект с префиксом `idp-kafka-recovery-` и передайте его имя через `COMPOSE_PROJECT_NAME`. Скрипт принимает путь к env-файлу через `KAFKA_RECOVERY_ENV` и дополнительную конфигурацию через `KAFKA_RECOVERY_OVERRIDE`. Для проверок readiness привяжите HTTP-порты Talent, Development и Notification только к localhost и задайте `KAFKA_RECOVERY_TALENT_URL`, `KAFKA_RECOVERY_DEVELOPMENT_PLAN_URL` и `KAFKA_RECOVERY_NOTIFICATION_URL`. Для сценария временных ошибок запустите проверочный стенд с `KAFKA_CONSUMER_ATTEMPTS=3`, `KAFKA_CONSUMER_BACKOFF=200ms` и `KAFKA_CONSUMER_MAX_BACKOFF=500ms`.
+Изолированный прогон выполняется командой `python3 tests/kafka-quarantine.py`. Используйте Compose-проект с префиксом `idp-kafka-recovery-` и передайте его имя через `COMPOSE_PROJECT_NAME`. Скрипт принимает путь к env-файлу через `KAFKA_RECOVERY_ENV` и дополнительную конфигурацию через `KAFKA_RECOVERY_OVERRIDE`. Для проверок readiness привяжите HTTP-порты Talent, Development, Notification и Analytics только к localhost и задайте `KAFKA_RECOVERY_TALENT_URL`, `KAFKA_RECOVERY_DEVELOPMENT_PLAN_URL`, `KAFKA_RECOVERY_NOTIFICATION_URL` и `KAFKA_RECOVERY_ANALYTICS_URL`. Для сценария временных ошибок запустите проверочный стенд с `KAFKA_CONSUMER_ATTEMPTS=3`, `KAFKA_CONSUMER_BACKOFF=200ms` и `KAFKA_CONSUMER_MAX_BACKOFF=500ms`.
 
 ## Адаптация, сроки и уведомления
 

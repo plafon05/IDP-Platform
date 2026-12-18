@@ -2,13 +2,7 @@ const assert = require('node:assert/strict');
 const { readFile } = require('node:fs/promises');
 const { chromium } = require('playwright');
 
-async function signIn(page, origin, user) {
-  await page.goto(origin);
-  await page.getByLabel('Электронная почта', { exact: true }).fill(user.email);
-  await page.getByLabel('Пароль').fill(user.password);
-  await page.getByRole('button', { name: 'Войти', exact: true }).click();
-  await page.getByRole('button', { name: 'Адаптация', exact: true }).waitFor();
-}
+const { signIn } = require('./browser-signin.cjs');
 
 async function run() {
   const fixture = JSON.parse(await readFile(process.env.STAGE7_FIXTURE || '/tmp/idp-stage7-fixture.json', 'utf8'));

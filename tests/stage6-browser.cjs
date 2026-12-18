@@ -3,13 +3,7 @@ const {randomUUID}=require('node:crypto');
 const {readFile}=require('node:fs/promises');
 const {chromium}=require('playwright');
 
-async function signIn(page,origin,user) {
-  await page.goto(origin);
-  await page.getByLabel('Электронная почта',{exact:true}).fill(user.email);
-  await page.getByLabel('Пароль').fill(user.password);
-  await page.getByRole('button',{name:'Войти',exact:true}).click();
-  await page.getByRole('button',{name:'Компетенции',exact:true}).waitFor();
-}
+const { signIn } = require('./browser-signin.cjs');
 
 async function run() {
   const data=JSON.parse(await readFile(process.env.STAGE6_FIXTURE || '/tmp/idp-stage6-fixture.json','utf8'));

@@ -11,15 +11,22 @@ const credentialFile = process.env.STAGE4_CREDENTIALS || '/tmp/idp-test-credenti
 const suffix = randomUUID().slice(0, 8);
 
 async function request(path, { token, method, body, expected = 200, headers } = {}) {
-  const response = await fetch(origin + '/api/v1' + path, {
-    method: method || (body ? 'POST' : 'GET'),
-    headers: { Origin: origin, 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...headers },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const data = response.status === 204 ? undefined : await response.json();
-  assert.ok([expected].flat().includes(response.status), `${path}: status ${response.status}, code ${data?.code || 'none'}`);
-  if (response.status >= 400) assert.equal(data.correlation_id, response.headers.get('x-request-id'));
-  return { status: response.status, data, headers: response.headers };
+  for (let attempt = 0; attempt < 65; attempt++) {
+    const response = await fetch(origin + '/api/v1' + path, {
+      method: method || (body ? 'POST' : 'GET'),
+      headers: { Origin: origin, 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...headers },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const data = response.status === 204 ? undefined : await response.json();
+    if (response.status === 429 && ![expected].flat().includes(429)) {
+      await wait(1000);
+      continue;
+    }
+    assert.ok([expected].flat().includes(response.status), `${path}: status ${response.status}, code ${data?.code || 'none'}`);
+    if (response.status >= 400) assert.equal(data.correlation_id, response.headers.get('x-request-id'));
+    return { status: response.status, data, headers: response.headers };
+  }
+  assert.fail('Rate limit did not reset for '+path);
 }
 
 async function authenticate(email, password) {

@@ -1,15 +1,40 @@
 name: CI
-on: [push, pull_request, workflow_call]
+on:
+  push:
+    branches: ["**"]
+    tags-ignore: ["v*"]
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      operational:
+        description: Run the additional SMTP, SSE and Analytics recovery scenarios
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   foundation:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      COMPOSE_PROJECT_NAME: idp-kafka-recovery-ci
+      CI_COMPOSE_OVERRIDE: .github/compose.ci.yml
+      KAFKA_CONSUMER_ATTEMPTS: "3"
+      KAFKA_CONSUMER_BACKOFF: 200ms
+      KAFKA_CONSUMER_MAX_BACKOFF: 500ms
+      KAFKA_CONSUMER_COOLDOWN: 2s
+      REMINDER_INTERVAL: 2s
+      NODE_PATH: /tmp/idp-browser-tests/node_modules
+      PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
         with:
           go-version: "1.24.x"
+          cache-dependency-path: |
+            services/*/go.sum
+            platform/kafkaconsumer/go.sum
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
@@ -18,11 +43,17 @@ jobs:
         run: npm ci && npm run lint && npm test && npm run build
       - name: Check modules
         run: |
-          for service in platform/kafkaconsumer services/*; do
-            (cd "$service" && go test -race ./... && go vet ./... && go build ./...) || exit 1
+          unformatted="$(git ls-files -z 'services/*.go' 'platform/*.go' | xargs -0 gofmt -l)"
+          if [[ -n "$unformatted" ]]; then printf '%s\n' "$unformatted"; exit 1; fi
+          (cd platform/kafkaconsumer && go test -race ./... && go vet ./... && go build ./...)
+          mkdir -p "$RUNNER_TEMP/module-build"
+          for service in services/*; do
+            (cd "$service" && go test -race ./... && go vet ./... && go build -o "$RUNNER_TEMP/module-build/" ./...) || exit 1
           done
       - name: Local configuration
-        run: python3 deploy/bootstrap/configure.py
+        run: |
+          python3 deploy/bootstrap/configure.py
+          docker compose --env-file .env.bootstrap -f docker-compose.yml -f "$CI_COMPOSE_OVERRIDE" config -q
       - name: Generate SQL
         run: |
           for service in employee talent development-plan notification analytics; do
@@ -30,24 +61,103 @@ jobs:
           done
           git diff --exit-code -- services
       - name: Start foundation
-        run: docker compose --env-file .env.bootstrap -f docker-compose.yml up --build -d
+        run: docker compose --env-file .env.bootstrap -f docker-compose.yml -f "$CI_COMPOSE_OVERRIDE" up --build -d
       - name: Test foundation
         env:
           BOOTSTRAP_ENV_FILE: .env.bootstrap
         run: |
+          export BOOTSTRAP_COMPOSE_OVERRIDE="$CI_COMPOSE_OVERRIDE"
           for attempt in $(seq 1 60); do
-            if curl -fsS http://localhost:8081/health/ready; then break; fi
+            if curl -fsS http://localhost:8081/health/ready && curl -fsS http://127.0.0.1:18098/health/ready; then break; fi
+            if [[ "$attempt" == 60 ]]; then exit 1; fi
             sleep 2
           done
           python3 tests/bootstrap.py
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://localhost:8081/health/ready; then break; fi
+            if [[ "$attempt" == 60 ]]; then exit 1; fi
+            sleep 2
+          done
           docker compose --env-file .env.bootstrap -f docker-compose.yml exec -T -e BOOTSTRAP_HR_EMAIL=hr@example.test -e BOOTSTRAP_HR_NAME="Тестовый HR" employee /server bootstrap
           python3 tests/activate_installation.py
+      - name: Install API contract and browser tools
+        run: |
           npm install --prefix /tmp/idp-browser-tests playwright@1.58.2 @apidevtools/swagger-parser@13.1.0 ajv@8.20.0 ajv-formats@3.0.1
           /tmp/idp-browser-tests/node_modules/.bin/playwright install --with-deps chromium
-          NODE_PATH=/tmp/idp-browser-tests/node_modules node tests/browser.cjs
+      - name: LOCAL access, Talent and development plans
+        run: |
+          node tests/browser.cjs
+          export EMPLOYEE_TEST_COMPOSE_OVERRIDE="$CI_COMPOSE_OVERRIDE"
           python3 tests/employee.py
-          NODE_PATH=/tmp/idp-browser-tests/node_modules node tests/stage5-contracts.cjs
-          NODE_PATH=/tmp/idp-browser-tests/node_modules node tests/stage5-browser.cjs
+          node tests/stage4-talent.cjs
+          node tests/stage5-contracts.cjs
+          node tests/stage5-browser.cjs
+      - name: Tests, competency rules and LMS
+        env:
+          STAGE6_ORIGIN: http://localhost:8081
+          STAGE6_MAILPIT: http://localhost:8026
+          STAGE6_HR_CREDENTIALS: /tmp/idp-test-credentials.json
+          STAGE6_BROWSER_DATA: "1"
+          STAGE6_LMS_DATA: "1"
+          STAGE6_LMS_FIXTURE: /tmp/idp-stage6-fixture.json
+        run: |
+          node tests/stage6-contracts.cjs
+          node tests/stage6.cjs
+          source .env.bootstrap
+          STAGE6_TALENT_DATABASE_URL="postgres://talent:$TALENT_DB_PASSWORD@127.0.0.1:18102/talent?sslmode=disable" \
+            go test -race ./services/talent -run 'Test(LMSPostgres|Late.*Postgres)$' -count=1
+          node tests/stage6-learning.cjs
+          node tests/stage6-browser.cjs
+      - name: Adaptation, notifications, reserve, analytics and protected reports
+        env:
+          STAGE7_ORIGIN: http://localhost:8081
+          STAGE7_MAILPIT: http://localhost:8026
+          STAGE7_HR_CREDENTIALS: /tmp/idp-test-credentials.json
+          STAGE8_FIXTURE: /tmp/idp-stage8-fixture.json
+          STAGE8_CHECK_INACTIVE: "1"
+          STAGE7_COMPOSE_ENV: ${{ inputs.operational && '.env.bootstrap' || '' }}
+          STAGE7_REVOKE_ACCESS: ${{ inputs.operational && '1' || '0' }}
+          STAGE8_COMPOSE_ENV: ${{ inputs.operational && '.env.bootstrap' || '' }}
+        run: |
+          export STAGE7_COMPOSE_OVERRIDE="$CI_COMPOSE_OVERRIDE" STAGE8_COMPOSE_OVERRIDE="$CI_COMPOSE_OVERRIDE"
+          node tests/stage7.cjs
+          node tests/stage7-notifications.cjs
+          node tests/stage7-browser.cjs
+          node tests/stage8-reserve.cjs
+          node tests/stage8-analytics.cjs
+          node tests/stage8-browser.cjs
+          node tests/stage8-reports.cjs
+          docker compose --env-file .env.bootstrap -f docker-compose.yml cp analytics:/fonts/DejaVuSans.ttf "$RUNNER_TEMP/DejaVuSans.ttf"
+          STAGE8_TEST_FONT="$RUNNER_TEMP/DejaVuSans.ttf" go test -race ./services/analytics -run '^TestPDFUnicodeFont$' -count=1
+      - name: Kafka quarantine and recovery
+        env:
+          KAFKA_RECOVERY_TALENT_URL: http://127.0.0.1:18095
+          KAFKA_RECOVERY_DEVELOPMENT_PLAN_URL: http://127.0.0.1:18096
+          KAFKA_RECOVERY_NOTIFICATION_URL: http://127.0.0.1:18097
+          KAFKA_RECOVERY_ANALYTICS_URL: http://127.0.0.1:18098
+        run: |
+          KAFKA_RECOVERY_OVERRIDE="$CI_COMPOSE_OVERRIDE" python3 tests/kafka-quarantine.py
+          curl -fsS http://localhost:8081/health/ready
+          curl -fsS "$KAFKA_RECOVERY_ANALYTICS_URL/health/ready"
+      - name: HRIS with PostgreSQL
+        run: |
+          source .env.bootstrap
+          compose=(docker compose --env-file .env.bootstrap -f docker-compose.yml -f "$CI_COMPOSE_OVERRIDE")
+          "${compose[@]}" exec -T employee-db createdb -U postgres ci_hris
+          trap '"${compose[@]}" exec -T employee-db dropdb -U postgres ci_hris' EXIT
+          "${compose[@]}" run --rm -T --no-deps employee-migrate -path /migrations -database \
+            "postgres://postgres:$BOOTSTRAP_DB_PASSWORD@employee-db:5432/ci_hris?sslmode=disable" up
+          INTEGRATION_DATABASE_URL="postgres://employee:$EMPLOYEE_DB_PASSWORD@127.0.0.1:18101/ci_hris?sslmode=disable" \
+            go test -race ./services/employee -run 'Test(HRISHierarchy|PersonnelIntegrations)Postgres$' -count=1
+      - name: Container status on failure
+        if: failure()
+        run: |
+          if [[ -f .env.bootstrap ]]; then
+            docker compose --env-file .env.bootstrap -f docker-compose.yml -f "$CI_COMPOSE_OVERRIDE" ps -a
+          fi
       - name: Stop foundation
         if: always()
-        run: docker compose --env-file .env.bootstrap -f docker-compose.yml down
+        run: |
+          if [[ -f .env.bootstrap ]]; then
+            docker compose --env-file .env.bootstrap -f docker-compose.yml -f "$CI_COMPOSE_OVERRIDE" down
+          fi

@@ -37,10 +37,13 @@ async function until(fn, condition, description) {
 }
 
 function isolated(fixture, ...args) {
-  assert.match(fixture.origin,/^http:\/\/(localhost|127\.0\.0\.1):18073$/);
+  const ci = process.env.GITHUB_ACTIONS === 'true' && process.env.COMPOSE_PROJECT_NAME === 'idp-kafka-recovery-ci';
+  const project = ci ? 'idp-kafka-recovery-ci' : 'idp-stage7-verify';
+  if (ci) assert.equal(fixture.origin,'http://localhost:8081');
+  else assert.match(fixture.origin,/^http:\/\/(localhost|127\.0\.0\.1):18073$/);
   assert(process.env.STAGE8_COMPOSE_ENV && process.env.STAGE8_COMPOSE_OVERRIDE);
   return execFileSync('docker',['compose','--env-file',process.env.STAGE8_COMPOSE_ENV,'-f','docker-compose.yml',
-    '-f',process.env.STAGE8_COMPOSE_OVERRIDE,'-p','idp-stage7-verify',...args],{encoding:'utf8'});
+    '-f',process.env.STAGE8_COMPOSE_OVERRIDE,'-p',project,...args],{encoding:'utf8'});
 }
 
 async function run() {

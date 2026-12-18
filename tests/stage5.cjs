@@ -5,6 +5,9 @@ const { setTimeout: wait } = require('node:timers/promises');
 const origin = process.env.STAGE5_ORIGIN || 'http://localhost:8081';
 const mailpit = process.env.STAGE5_MAILPIT || 'http://localhost:8026';
 const suffix=randomUUID().slice(0,8);
+const day = offset => new Date(Date.now() + offset * 86400000).toISOString().slice(0,10);
+const hrFile = process.env.STAGE5_HR_CREDENTIALS || '/tmp/idp-stage5-root.json';
+const fixtureFile = process.env.STAGE5_FIXTURE || '/tmp/idp-stage5-fixture.json';
 async function request(token,path,body,expected=200,method){
  for(let attempt=0;attempt<65;attempt++){
   const response=await fetch(origin+'/api/v1'+path,{method:method||(body===undefined?'GET':'POST'),headers:{Origin:origin,...(!(body instanceof FormData)&&{'Content-Type':'application/json'}),...(token&&{Authorization:'Bearer '+token})},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)});
@@ -24,19 +27,20 @@ async function activate(email,password){
   await wait(1000);
  }throw Error('Activation timed out');
 }
-function content(title){return {title,goals:'Развитие',career_goals:'Карьера',theme:'Практика',profile_ids:[],competency_ids:[],start_date:'2026-12-14',end_date:'2027-01-31',stages:[{title:'Этап',deadline:'2027-01-31',tasks:[
- {title:'Задание A',instructions:'Прочитать',deadline:'2027-01-01',weight:1,criterion:'employee_mark',requires_review:false,links:[],attachments:[]},
- {title:'Задание B',instructions:'Практика',deadline:'2027-01-31',weight:3,criterion:'employee_mark',requires_review:true,links:[],attachments:[]},
+function content(title){return {title,goals:'Развитие',career_goals:'Карьера',theme:'Практика',profile_ids:[],competency_ids:[],start_date:day(-3),end_date:day(30),stages:[{title:'Этап',deadline:day(30),tasks:[
+ {title:'Задание A',instructions:'Прочитать',deadline:day(7),weight:1,criterion:'employee_mark',requires_review:false,links:[],attachments:[]},
+ {title:'Задание B',instructions:'Практика',deadline:day(30),weight:3,criterion:'employee_mark',requires_review:true,links:[],attachments:[]},
  ]}]}}
 async function run(){
  let root;
  if(process.env.STAGE5_BOOTSTRAP_EMAIL){
   const email=process.env.STAGE5_BOOTSTRAP_EMAIL,password=randomUUID();
-  await activate(email,password);await writeFile('/tmp/idp-stage5-root.json',JSON.stringify({email,password,origin}),{mode:0o600});root=await login(email,password);
+  await activate(email,password);await writeFile(hrFile,JSON.stringify({email,password,origin}),{mode:0o600});root=await login(email,password);
  }
- for(const file of ['/tmp/idp-stage5-root.json','/tmp/idp-stage4-credentials.json','/tmp/idp-test-credentials.json']){
+ const credentials = process.env.STAGE5_HR_CREDENTIALS ? [hrFile] : [hrFile,'/tmp/idp-stage4-credentials.json','/tmp/idp-test-credentials.json'];
+ for(const file of credentials){
   if(root)break;
-  try{const c=JSON.parse(await readFile(file,'utf8'));root=await login(c.email,c.password);await writeFile('/tmp/idp-stage5-root.json',JSON.stringify({...c,origin}),{mode:0o600});break}catch{}
+  try{const c=JSON.parse(await readFile(file,'utf8'));root=await login(c.email,c.password);await writeFile(hrFile,JSON.stringify({...c,origin}),{mode:0o600});break}catch{}
  }
  assert(root,'A bootstrapped test HR is required');
  const {id:position}=await root.call('/positions',{name:'Stage5 '+suffix});
@@ -62,7 +66,7 @@ async function run(){
  program.content.stages[0].tasks[0].attachments=[file.id];
  program=await manager.call(dev+'/programs/'+program.id+'/commands',cmd({action:'edit',expected_revision:program.version,content:program.content,reason:'Материал'}));
  program=await manager.call(dev+'/programs/'+program.id+'/commands',cmd({action:'publish',expected_revision:program.version}));
- const make=cmd({employee_id:employee.id,program_id:program.id,program_version:program.version,content:{start_date:'2026-12-14',end_date:'2027-01-31'}});
+ const make=cmd({employee_id:employee.id,program_id:program.id,program_version:program.version,content:{start_date:day(-3),end_date:day(30)}});
  assert((await outsider.call(dev+'/programs?q='+encodeURIComponent(suffix))).some(p=>p.id===program.id));
  await employee.call(dev+'/plans',make,403);
  let plan=await manager.call(dev+'/plans',make,201);
@@ -121,10 +125,11 @@ async function run(){
  assert.deepEqual(race.map(r=>r.status).sort(),[200,409]);plan=race.find(r=>r.status===200).data;
  assert.equal(plan.content.stages[0].tasks[0].status,'completed');
  const rescheduled=structuredClone(plan.content);
- rescheduled.stages[0].tasks[0].deadline='2027-01-03';
+ const updatedDeadline=day(9);
+ rescheduled.stages[0].tasks[0].deadline=updatedDeadline;
  await action(manager,'edit',{content:rescheduled},400);
  await action(manager,'edit',{content:rescheduled,reason:'Перенос срока'});
- assert.equal(plan.content.stages[0].tasks[0].deadline,'2027-01-03');
+ assert.equal(plan.content.stages[0].tasks[0].deadline,updatedDeadline);
  assert.equal(plan.progress,100);
  const removed=structuredClone(plan.content);removed.stages[0].tasks=[];
  await action(manager,'edit',{content:removed,reason:'Убраны задания'});
@@ -175,7 +180,7 @@ async function run(){
  assert.equal(await employeeAgain.call(path+'/attachments/'+attachment.id),'Program material');
 
  // Saved credentials are test-only and never printed.
- await writeFile('/tmp/idp-stage5-fixture.json',JSON.stringify({origin,mailpit,manager:{id:manager.id,email:manager.email,password:manager.password},employee:{id:employee.id,email:employee.email,password:employee.password},plan:based.id}),{mode:0o600});
+ await writeFile(fixtureFile,JSON.stringify({origin,mailpit,manager:{id:manager.id,email:manager.email,password:manager.password},employee:{id:employee.id,email:employee.email,password:employee.password},plan:based.id}),{mode:0o600});
  const reassigned=await root.call('/employees/'+employee.id);
  await root.call('/employees/'+employee.id,{...reassigned.profile,manager_id:outsider.id},200,'PUT');
  await manager.call(path,undefined,403);

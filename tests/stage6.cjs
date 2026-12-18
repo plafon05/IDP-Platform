@@ -10,14 +10,21 @@ const suffix = randomUUID().slice(0,8);
 assert(origin && mailpit, 'Use an isolated LOCAL installation by setting STAGE6_ORIGIN and STAGE6_MAILPIT');
 
 async function call(token, path, body, expected=200, method) {
-  const response = await fetch(origin+'/api/v1'+path, {
-    method: method || (body ? 'POST' : 'GET'),
-    headers: {Origin:origin, 'Content-Type':'application/json', ...(token ? {Authorization:'Bearer '+token} : {})},
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const value = response.status===204 ? null : await response.json();
-  assert.equal(response.status,expected,path+' '+(value?.code || ''));
-  return value;
+  for (let attempt=0; attempt<65; attempt++) {
+    const response = await fetch(origin+'/api/v1'+path, {
+      method: method || (body ? 'POST' : 'GET'),
+      headers: {Origin:origin, 'Content-Type':'application/json', ...(token ? {Authorization:'Bearer '+token} : {})},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const value = response.status===204 ? null : await response.json();
+    if (response.status===429 && expected!==429) {
+      await wait(1000);
+      continue;
+    }
+    assert.equal(response.status,expected,path+' '+(value?.code || ''));
+    return value;
+  }
+  assert.fail('Rate limit did not reset for '+path);
 }
 
 async function until(fn, check) {
@@ -195,7 +202,7 @@ async function run() {
   assert(!(await outsider.call('/notifications/checkpoints')).some(item=>item.checkpoint_id===pointOf(plan).id));
 
   if (process.env.STAGE6_BROWSER_DATA || process.env.STAGE6_LMS_DATA) {
-    const fixture={origin,manager:{email:manager.email,password:manager.password},employee:{id:employee.id,email:employee.email,password:employee.password},plan:plan.id,competencies};
+    const fixture={origin,manager:{id:manager.id,email:manager.email,password:manager.password},employee:{id:employee.id,email:employee.email,password:employee.password},plan:plan.id,competencies};
     if(process.env.STAGE6_LMS_DATA) {
       fixture.source='stage6-'+suffix;
       const makeTask=(title,course,requires_review=false)=>({title,criterion:'lms_result',course:{source_id:fixture.source,course_id:course},requires_review,deadline:isoDay(7),weight:1});

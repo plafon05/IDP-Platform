@@ -6,6 +6,9 @@ import urllib.request
 import urllib.error
 
 compose = ["docker", "compose", "--env-file", os.environ.get("BOOTSTRAP_ENV_FILE", ".env.bootstrap"), "-f", "docker-compose.yml"]
+if override := os.environ.get("BOOTSTRAP_COMPOSE_OVERRIDE"):
+    compose += ["-f", override]
+origin = os.environ.get("EMPLOYEE_TEST_ORIGIN", "http://localhost:8081")
 versions = {"employee": 6, "talent": 9, "development-plan": 8, "notification": 5, "analytics": 3}
 
 def run(*args, input=None, check=True):
@@ -42,20 +45,20 @@ for service, version in versions.items():
         run("exec", "-T", service+"-db", "dropdb", "-U", "postgres", "restore_check")
     run("run", "--rm", service+"-migrate")
     print(service, "SQL, isolation, restore and repeated migration passed")
-with urllib.request.urlopen("http://localhost:8081/health/live") as response:
+with urllib.request.urlopen(origin+"/health/live") as response:
     assert json.load(response)["service"] == "api-gateway"
 print("Gateway liveness passed")
 
-with urllib.request.urlopen("http://localhost:8081/health/ready") as response:
+with urllib.request.urlopen(origin+"/health/ready") as response:
     assert response.status == 200
 run("stop", "employee-db")
 try:
     try:
-        urllib.request.urlopen("http://localhost:8081/health/ready")
+        urllib.request.urlopen(origin+"/health/ready")
         raise AssertionError("readiness succeeded without database")
     except urllib.error.HTTPError as error:
         assert error.code == 503
-    with urllib.request.urlopen("http://localhost:8081/health/live") as response:
+    with urllib.request.urlopen(origin+"/health/live") as response:
         assert response.status == 200
 finally:
     run("start", "employee-db")
