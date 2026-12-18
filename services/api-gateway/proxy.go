@@ -34,7 +34,7 @@ func registerProxy(mux *http.ServeMux) error {
 	if err != nil {
 		return err
 	}
-	mux.Handle("/api/", proxy)
+	mux.Handle("/api/", (&apiRateLimit{requests: 600, maxPeers: 16384}).wrap(proxy))
 	mux.Handle("GET /.well-known/jwks.json", proxy)
 	target, _ := url.Parse("http://web:80")
 	web := httputil.NewSingleHostReverseProxy(target)

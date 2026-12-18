@@ -97,6 +97,27 @@
     }
   },
   "components": {
+    "responses": {
+      "GatewayRateLimited": {
+        "description": "Gateway rate limit for public /api/ requests, including SSE handshakes",
+        "headers": {
+          "Retry-After": {
+            "description": "Seconds until the current rate limit window ends",
+            "schema": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": {
+              "code": "RATE_LIMITED",
+              "message": "Request failed (429)",
+              "correlation_id": "4c72c821-79c8-4130-b245-616fb40d6bea"
+            }
+          }
+        }
+      }
+    },
     "schemas": {
       "Error": {
         "type": "object",
