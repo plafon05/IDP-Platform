@@ -22,8 +22,8 @@ function GapCard({ report, title, catalog, profile, onAssess }: {
   const competencies = new Map(catalog.competencies.map(item => [item.id, item]));
   const level = (row: Gap, value: number | null, empty: string) => {
     if (value === null) return <Typography.Text type="secondary">{empty}</Typography.Text>;
-    const description = competencies.get(row.competency_id)?.levels.find(item => item.level === value)?.description;
-    return <span className="profile-level"><strong>{value}</strong>{description && <small>{description}</small>}</span>;
+    const scale = competencies.get(row.competency_id)?.levels.find(item => item.level === value);
+    return <span className="profile-level"><strong>{scale?.name || value}</strong>{scale?.description && <small>{scale.description}</small>}</span>;
   };
   return <Card title={`${title} · ${report.name} · версия ${report.version}`}>
     <Table<Gap> rowKey="competency_id" size="small" dataSource={report.gap} scroll={{ x: 900 }}
@@ -189,7 +189,7 @@ export function PersonTalent({ request, employee, name }: { request: Request; em
           ? <Form.Item name="decision" label="Решение" rules={required}><Select options={[
             { value: 'confirm', label: 'Подтвердить уровень' }, { value: 'reject', label: 'Отклонить оценку' },
           ]} /></Form.Item>
-          : <Form.Item name="level" label="Уровень" rules={required}><Select options={competency?.levels.map(item => ({ value: item.level, label: `${item.level} · ${item.description}` }))} /></Form.Item>}
+          : <Form.Item name="level" label="Уровень" rules={required}><Select options={competency?.levels.map(item => ({ value: item.level, label: `${item.name || item.level} · ${item.description}` }))} /></Form.Item>}
         {editor.kind === 'manager' && <Form.Item name="mode" label="Вид оценки" rules={required}><Select options={[
           { value: 'final', label: 'Окончательная' }, { value: 'pending', label: 'Предварительная' },
         ]} /></Form.Item>}

@@ -121,6 +121,7 @@ func serviceToken(r *http.Request, key string) bool {
 }
 
 type access struct {
+	ActorName      string `json:"actor_name"`
 	ActorID        string `json:"actor_id"`
 	Revision       int64  `json:"revision"`
 	IsHR           bool   `json:"is_hr"`

@@ -7,7 +7,8 @@ import { Alert, Button, Card, Checkbox, Form, Input, InputNumber, Modal, Progres
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { PageHeading, StatusTag } from '../app/workspace';
 import type { Request, Catalog } from '../talent/api';
-import { TestAttemptDialog, type TestVersion } from '../talent/Testing';
+import { TestAttemptDialog } from '../talent/Testing';
+import { useTestPicker } from '../talent/testPicker';
 import { courseKey, coursePath, type Course, type Learning } from '../talent/learningApi';
 
 type CourseRef = { source_id: string; course_id: string; external_assignment_id?: string };
@@ -37,7 +38,7 @@ function ReminderFields({prefix}:{prefix:(string|number)[]}) {
   </Space>;
 }
 
-function ContentFields({ catalog, files, instance, tests, courses, adaptation }: { adaptation?:boolean; catalog?: Catalog; files: File[]; instance: boolean; tests: TestVersion[]; courses: Course[] }) {
+function ContentFields({ catalog, files, instance, testPicker, courses, adaptation }: { adaptation?:boolean; catalog?: Catalog; files: File[]; instance: boolean; testPicker: ReturnType<typeof useTestPicker>; courses: Course[] }) {
   return <>
     <Form.Item name={['content', 'title']} label="Название — Обязательное поле" rules={rules}><Input maxLength={300} /></Form.Item>
     <Form.Item name={['content', 'goals']} label="Профессиональные цели"><Input.TextArea /></Form.Item>
@@ -69,7 +70,7 @@ function ContentFields({ catalog, files, instance, tests, courses, adaptation }:
               const criterion=getFieldValue(['content','stages',stage.name,'tasks',task.name,'criterion']);
               return <>
                 {criterion==='test_result' && <>
-                  <Form.Item name={[task.name,'test_version_id']} label="Версия теста — Обязательное поле" rules={rules}><Select showSearch optionFilterProp="label" options={tests.map(v=>({value:v.test_version_id,label:v.title+' · версия '+v.version}))}/></Form.Item>
+                  <Form.Item name={[task.name,'test_version_id']} label="Версия теста — Обязательное поле" rules={rules}><Select {...testPicker.props}/></Form.Item>
                   <Form.Item name={[task.name,'duration']} label="Длительность теста в секундах — Обязательное поле" rules={rules}><InputNumber min={1} max={604800} precision={0}/></Form.Item>
                 </>}
                 {criterion==='lms_result' && <>
@@ -109,7 +110,7 @@ function ContentFields({ catalog, files, instance, tests, courses, adaptation }:
                   const levels=catalog?.competencies.find(c=>c.id===getFieldValue([...prefix,'competency_id']))?.levels;
                   const tasks=(getFieldValue(['content','stages',stage.name,'tasks'])||[]) as Task[];
                   return <>
-                    <Form.Item name={[rule.name,'target_level']} label="Установить уровень — Обязательное поле" rules={rules}><Select options={levels?.map(level=>({value:level.level,label:level.level+' · '+level.description}))}/></Form.Item>
+                    <Form.Item name={[rule.name,'target_level']} label="Установить уровень — Обязательное поле" rules={rules}><Select options={levels?.map(level=>({value:level.level,label:(level.name || level.level)+' · '+level.description}))}/></Form.Item>
                     <Form.Item name={[rule.name,'test_task_id']} label="Дополнительное условие по тесту"><Select allowClear options={tasks.filter(t=>t.id && t.criterion==='test_result').map(t=>({value:t.id,label:t.title}))}/></Form.Item>
                     {getFieldValue([...prefix,'test_task_id']) && <Form.Item name={[rule.name,'minimum_score']} label="Минимальный балл — Обязательное поле" rules={rules}><InputNumber min={0} max={100000} precision={0}/></Form.Item>}
                   </>;
@@ -190,7 +191,7 @@ export function Development({ request, user, initialPlan, taskId, initialTab, pl
   const manager = user.roles.includes('manager');
   const catalogAdmin = user.roles.includes('hr_admin') && user.hr_department_id === null;
   const library = manager || catalogAdmin;
-  const tests=useQuery({queryKey:['tests','select'],queryFn:()=>request<TestVersion[]>('/talent/tests'),enabled:manager && !!editor});
+  const testPicker=useTestPicker(request,manager && !!editor);
   const courses=useQuery({queryKey:['learning'],queryFn:()=>request<Learning>(coursePath)});
   const [search,setSearch]=useState('');const [profileFilter,setProfileFilter]=useState<string>();const [competencyFilter,setCompetencyFilter]=useState<string>();
   const programs = useQuery({ queryKey: ['development', 'programs',search,profileFilter,competencyFilter], enabled: library && (tab === 'programs' && !selected && !programId || editor?.kind === 'plan' && !editor.value), queryFn: () => request<Program[]>('/development/programs?q='+encodeURIComponent(search)+'&profile_id='+(profileFilter||'')+'&competency_id='+(competencyFilter||'')) });
@@ -418,13 +419,13 @@ export function Development({ request, user, initialPlan, taskId, initialTab, pl
         {source ? <><Alert type="info" showIcon message="Содержание выбранной версии копируется. Персональные изменения доступны после создания ИПР." /><div className="form-grid">
           <Form.Item name={['content', 'start_date']} label="Начало — Обязательное поле" rules={rules}><CalendarDateInput /></Form.Item>
           <Form.Item name={['content', 'end_date']} label="Окончание — Обязательное поле" rules={rules}><CalendarDateInput /></Form.Item>
-        </div></> : <ContentFields adaptation={!!(editor?.value && 'hire_id' in editor.value && editor.value.hire_id)} tests={tests.data || []} courses={courses.data?.courses || []} catalog={catalog.data} files={editor?.kind === 'program' ? programFiles : detail.data?.attachments || []} instance={editor?.kind === 'plan'} />}
+        </div></> : <ContentFields adaptation={!!(editor?.value && 'hire_id' in editor.value && editor.value.hire_id)} testPicker={testPicker} courses={courses.data?.courses || []} catalog={catalog.data} files={editor?.kind === 'program' ? programFiles : detail.data?.attachments || []} instance={editor?.kind === 'plan'} />}
         <Form.Item name="reason" label="Причина изменения" rules={editor?.kind === 'plan' && editor.value && 'status' in editor.value && editor.value.status === 'active' ? rules : []}><Input.TextArea /></Form.Item>
         {editor?.kind === 'program' && editor.value && <Upload showUploadList={false} beforeUpload={file => {
           const data = new FormData(); data.append('file', file);
           void request<File>('/development/programs/' + editor.value!.id + '/attachments', data).then(file => setProgramFiles(previous => [...previous, file])).catch(setFileError); return false;
         }}><Button>Загрузить материал ПР</Button></Upload>}
-        <ErrorMessage error={mutation.error || fileError} /><Button type="primary" htmlType="submit" loading={mutation.isPending}>Сохранить</Button>
+        <ErrorMessage error={mutation.error || fileError || testPicker.error} /><Button type="primary" htmlType="submit" loading={mutation.isPending}>Сохранить</Button>
       </Form>
     </Modal>
     <Modal open={showNotices} title="Уведомления о контрольных точках" footer={null} onCancel={()=>setShowNotices(false)}>

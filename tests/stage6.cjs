@@ -66,6 +66,15 @@ async function run() {
     const {id}=await hr('/talent/competencies',{group_id:group,name:label+' '+suffix,levels:['Начальный','Уверенный','Эксперт']},201);
     competencies.push(id);
   }
+  const labels=['Основы','Самостоятельно','Экспертно'];
+  const catalogPath='/talent/catalog';
+  const legacy=(await hr(catalogPath)).competencies.find(c=>c.id===competencies[0]);
+  assert(legacy.levels.every(level=>level.name===null));
+  await hr('/talent/competencies/'+legacy.id,{group_id:legacy.group_id,name:legacy.name,description:legacy.description,revision:legacy.revision,level_names:labels},200,'PUT');
+  const named=(await hr(catalogPath)).competencies.find(c=>c.id===legacy.id);
+  assert.deepEqual(named.levels.map(level=>level.name),labels);
+  assert.deepEqual(named.levels.map(level=>level.description),legacy.levels.map(level=>level.description));
+  await hr('/talent/competencies/'+legacy.id,{group_id:legacy.group_id,name:legacy.name,description:legacy.description,revision:named.revision,level_names:['Изменение',...labels.slice(1)]},400,'PUT');
   const profile=await hr('/talent/position-profiles',{name:'Stage6 '+suffix,requirements:competencies.map(competency_id=>({competency_id,level:3}))},201);
   const {id:position}=await hr('/positions',{name:'Stage6 '+suffix});
   async function person(name, extra={}) {
@@ -87,14 +96,26 @@ async function run() {
   const testLibrary='/talent/tests';
   const question={prompt:'Выберите точный ответ',kind:'single',required:true,options:['А','Б'],correct:[1],points:5,competency_ids:[competencies[0]]};
   const open={prompt:'Приведите пример',kind:'open',required:true,points:5};
-  const template=await manager.call(testLibrary,{title:'Тест '+suffix,form:[question,open],published:false});
-  const v1=(await manager.call(testLibrary+'?scope=archive&q='+suffix))[0];
+  const template=await manager.call(testLibrary,{title:'Тест '+suffix,form:[question,open],published:false,instructions:'Ответьте по порядку',topics:['Практика '+suffix],difficulty:'medium',competency_ids:[competencies[0]],profile_ids:[profile.profile_id]});
+  const v1=(await manager.call(testLibrary+'?scope=archive&q='+suffix)).items[0];
   assert.equal(v1.version,1);
-  assert.equal((await outsider.call(testLibrary+'?q='+suffix)).length,0);
+  assert.equal((await outsider.call(testLibrary+'?q='+suffix)).total,0);
   await employee.call(testLibrary,undefined,403);
   await outsider.call(testsPath,undefined,403);
   await manager.call(testLibrary+'/'+template.id,{published:true,expected_revision:template.revision},200,'PUT');
-  assert.equal((await outsider.call(testLibrary+'?scope=library&q='+suffix))[0].test_version_id,v1.test_version_id);
+  assert.equal((await outsider.call(testLibrary+'?scope=library&q='+suffix)).items[0].test_version_id,v1.test_version_id);
+  const filters=new URLSearchParams({q:suffix,scope:'library',topic:'Практика',author:manager.id,difficulty:'medium',competency_id:competencies[0],profile_id:profile.profile_id});
+  const page=await outsider.call(testLibrary+'?'+filters);
+  assert.equal(page.total,1);
+  assert.equal(page.page_size,20);
+  assert.equal(page.items[0].test_version_id,v1.test_version_id);
+  assert.deepEqual((await outsider.call(testLibrary+'?'+filters+'&page=2')).items,[]);
+  await outsider.call(testLibrary+'?page_size=21',undefined,400);
+  const preview=testLibrary+'/'+template.id+'/versions/'+v1.test_version_id+'/preview';
+  assert.equal((await outsider.call(preview)).instructions,'Ответьте по порядку');
+  assert.equal((await manager.call(preview)).form[0].correct,undefined);
+  await employee.call(preview,undefined,403);
+  assert.equal((await manager.call(testsPath)).total,0);
   const makeTest={request_id:randomUUID(),test_version_id:v1.test_version_id,deadline:new Date(Date.now()+3600000).toISOString(),duration:120};
   const [standalone,repeat]=await Promise.all([manager.call(testsPath,makeTest),manager.call(testsPath,makeTest)]);
   assert.deepEqual(repeat,standalone);
@@ -105,7 +126,7 @@ async function run() {
   await employee.call(testsPath+'/'+short.assignment_id+'/submit',{answers:[{choices:[1]},{text:'Просроченный ответ'}]},409);
   const versions=await manager.call(testLibrary+'/'+template.id+'/versions');
   const v2Update=await manager.call(testLibrary+'/'+template.id,{
-    title:'Новая версия '+suffix,form:[{...question,prompt:'Новая формулировка'}],published:true,expected_revision:versions[0].revision,
+    title:'Новая версия '+suffix,form:[{...question,prompt:'Новая формулировка'}],published:true,expected_revision:versions.items[0].revision,
   },200,'PUT');
   assert.equal(v2Update.version,2);
   const standalonePath=testsPath+'/'+standalone.assignment_id;
@@ -113,6 +134,8 @@ async function run() {
   assert.equal(starts[0].id,starts[1].id);
   const form=await employee.call(standalonePath);
   assert.equal(form.form[0].prompt,question.prompt);
+  assert.equal(form.assignment.instructions,'Ответьте по порядку');
+  assert.equal((await manager.call(testsPath+'?page=2')).page_size,20);
   assert.equal(form.form[0].correct,undefined);
   const answers={answers:[{choices:[1]},{text:'Пример'}]};
   const submitted=await employee.call(standalonePath+'/submit',answers);
@@ -125,7 +148,7 @@ async function run() {
   assert.equal(graded.score,9);
   assert.deepEqual(await manager.call(standalonePath+'/grade',{points:{1:4}}),graded);
   assert.equal((await manager.call(personPath)).current.gap.find(row=>row.competency_id===competencies[0]).final,1);
-  const v2=(await manager.call(testLibrary+'?scope=archive&q='+suffix))[0];
+  const v2=(await manager.call(testLibrary+'?scope=archive&q='+suffix)).items[0];
 
   const isoDay=delta=>new Date(Date.now()+delta*86400000).toISOString().slice(0,10);
   const task={id:randomUUID(),title:'Тест в ИПР',criterion:'test_result',test_version_id:v2.test_version_id,duration:600,minimum_score:5,

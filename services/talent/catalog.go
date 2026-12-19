@@ -62,18 +62,25 @@ func (a *app) saveCompetency(w http.ResponseWriter, r *http.Request, allowed acc
 		Description string   `json:"description"`
 		Revision    int64    `json:"revision"`
 		Levels      []string `json:"levels"`
+		LevelNames  []string `json:"level_names"`
 	}
 	if !input(w, r, &in) {
 		return
 	}
 	id := r.PathValue("id")
 	if !uuid(in.GroupID) || !textValid(in.Name, 200) || len([]rune(in.Description)) > 2000 || strings.ContainsRune(in.Description, 0) ||
-		id == "" && (len(in.Levels) < 2 || len(in.Levels) > 20 || in.Revision != 0) || id != "" && (!uuid(id) || in.Revision < 1 || in.Levels != nil) {
+		id == "" && (len(in.Levels) < 2 || len(in.Levels) > 20 || in.Revision != 0 || in.LevelNames != nil && len(in.LevelNames) != len(in.Levels)) || id != "" && (!uuid(id) || in.Revision < 1 || in.Levels != nil || in.LevelNames != nil && (len(in.LevelNames) < 2 || len(in.LevelNames) > 20)) {
 		problem(w, r, errInput)
 		return
 	}
 	for _, description := range in.Levels {
 		if !textValid(description, 1000) {
+			problem(w, r, errInput)
+			return
+		}
+	}
+	for _, name := range in.LevelNames {
+		if !textValid(name, 200) {
 			problem(w, r, errInput)
 			return
 		}
@@ -93,8 +100,8 @@ func (a *app) saveCompetency(w http.ResponseWriter, r *http.Request, allowed acc
 		err = tx.QueryRow(ctx, "INSERT INTO competencies(group_id,name,description) VALUES($1,$2,$3) RETURNING id::text,revision",
 			in.GroupID, strings.TrimSpace(in.Name), in.Description).Scan(&id, &revision)
 		if err == nil {
-			_, err = tx.Exec(ctx, `INSERT INTO competency_scale_levels(competency_id,level,description)
- SELECT $1,n,btrim(description) FROM unnest($2::text[]) WITH ORDINALITY AS levels(description,n)`, id, in.Levels)
+			_, err = tx.Exec(ctx, `INSERT INTO competency_scale_levels(competency_id,level,description,name)
+ SELECT $1,n,btrim(description),btrim(name) FROM unnest($2::text[],$3::text[]) WITH ORDINALITY AS levels(description,name,n)`, id, in.Levels, in.LevelNames)
 		}
 	} else {
 		err = tx.QueryRow(ctx, `UPDATE competencies SET group_id=$2,name=$3,description=$4,revision=revision+1
@@ -103,6 +110,19 @@ func (a *app) saveCompetency(w http.ResponseWriter, r *http.Request, allowed acc
 			err = errConflict
 		}
 	}
+	if err == nil && id != "" && status == 200 && in.LevelNames != nil {
+		var missing, total int
+		err = tx.QueryRow(ctx, `SELECT count(*) FILTER(WHERE name IS NULL),count(*) FROM competency_scale_levels WHERE competency_id=$1`, id).Scan(&missing, &total)
+		if err == nil && (total != len(in.LevelNames) || missing == 0) {
+			err = errInput
+		}
+		if err == nil {
+			_, err = tx.Exec(ctx, `UPDATE competency_scale_levels l SET name=btrim(entries.name)
+ FROM unnest($2::text[]) WITH ORDINALITY AS entries(name,n)
+ WHERE l.competency_id=$1 AND l.level=entries.n AND l.name IS NULL`, id, in.LevelNames)
+		}
+	}
+
 	if err == nil {
 		err = enqueue(ctx, tx, r, "talent.competency_changed.v1", id, revision, map[string]any{
 			"competency_id": id, "group_id": in.GroupID, "name": strings.TrimSpace(in.Name), "author_id": allowed.ActorID,

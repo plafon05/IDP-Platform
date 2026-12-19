@@ -12,16 +12,18 @@ import (
 )
 
 type testAssignment struct {
-	ID        string    `json:"assignment_id"`
-	Employee  string    `json:"employee_id"`
-	Actor     string    `json:"assigned_by"`
-	Version   string    `json:"test_version_id"`
-	Deadline  time.Time `json:"deadline"`
-	Duration  int       `json:"duration"`
-	Revision  int64     `json:"task_revision"`
-	Plan      *string   `json:"plan_id"`
-	Task      *string   `json:"task_id"`
-	Cancelled bool      `json:"cancelled"`
+	ID           string    `json:"assignment_id"`
+	Title        string    `json:"title"`
+	Instructions string    `json:"instructions"`
+	Employee     string    `json:"employee_id"`
+	Actor        string    `json:"assigned_by"`
+	Version      string    `json:"test_version_id"`
+	Deadline     time.Time `json:"deadline"`
+	Duration     int       `json:"duration"`
+	Revision     int64     `json:"task_revision"`
+	Plan         *string   `json:"plan_id"`
+	Task         *string   `json:"task_id"`
+	Cancelled    bool      `json:"cancelled"`
 }
 
 func (a *app) assignTest(w http.ResponseWriter, r *http.Request, actor access) {
@@ -90,12 +92,21 @@ func (a *app) listTestAssignments(w http.ResponseWriter, r *http.Request, actor 
 		problem(w, r, errForbidden)
 		return
 	}
+	page, size, err := testPagination(r)
+	if err != nil {
+		problem(w, r, err)
+		return
+	}
 	var body json.RawMessage
-	err := a.db.QueryRow(r.Context(), `SELECT COALESCE(jsonb_agg(to_jsonb(items) ORDER BY deadline DESC,assignment_id),'[]') FROM (
- SELECT a.id::text AS assignment_id,a.plan_id::text,a.task_id::text,a.test_version_id::text,a.duration,a.deadline,a.cancelled,v.title,
+	err = a.db.QueryRow(r.Context(), `WITH filtered AS (
+ SELECT a.id AS assignment_id,a.plan_id,a.task_id,a.test_version_id,a.duration,a.deadline,a.cancelled,v.title,
  t.started_at,t.submitted_at,t.finalized_at,t.score
  FROM test_assignments a JOIN test_versions v ON v.id=a.test_version_id
- LEFT JOIN test_attempts t ON t.assignment_id=a.id WHERE a.employee_id=$1 ORDER BY a.deadline DESC,a.id LIMIT 200) items`, r.PathValue("employee")).Scan(&body)
+ LEFT JOIN test_attempts t ON t.assignment_id=a.id WHERE a.employee_id=$1
+ ), items AS (SELECT * FROM filtered ORDER BY deadline DESC,assignment_id LIMIT $2 OFFSET $3)
+ SELECT jsonb_build_object('items',COALESCE((SELECT jsonb_agg(to_jsonb(items) ORDER BY deadline DESC,assignment_id) FROM items),'[]'),
+ 'total',(SELECT count(*) FROM filtered),'page',$4::integer,'page_size',$2::integer)`,
+		r.PathValue("employee"), size, (page-1)*size, page).Scan(&body)
 	if err != nil {
 		problem(w, r, err)
 		return
@@ -116,13 +127,13 @@ func loadTest(ctx context.Context, tx pgx.Tx, employee, id string, lock bool) (t
 	var form []testform.Question
 	var attempt testAttempt
 	sql := `SELECT a.id::text,a.employee_id::text,a.assigned_by::text,a.test_version_id::text,a.deadline,a.duration,
- a.revision,a.plan_id::text,a.task_id::text,a.cancelled,v.form FROM test_assignments a JOIN test_versions v ON v.id=a.test_version_id
+ a.revision,a.plan_id::text,a.task_id::text,a.cancelled,v.form,v.title,v.instructions FROM test_assignments a JOIN test_versions v ON v.id=a.test_version_id
  WHERE a.id=$1 AND a.employee_id=$2`
 	if lock {
 		sql += " FOR UPDATE OF a"
 	}
 	err := tx.QueryRow(ctx, sql, id, employee).Scan(&a.ID, &a.Employee, &a.Actor, &a.Version, &a.Deadline, &a.Duration,
-		&a.Revision, &a.Plan, &a.Task, &a.Cancelled, &form)
+		&a.Revision, &a.Plan, &a.Task, &a.Cancelled, &form, &a.Title, &a.Instructions)
 	if err != nil {
 		return a, nil, attempt, err
 	}
@@ -158,9 +169,7 @@ func (a *app) getTestAssignment(w http.ResponseWriter, r *http.Request, actor ac
 	}
 	result := map[string]any{"assignment": assignment, "attempt": attempt}
 	if actor.CanSelf {
-		for i := range form {
-			form[i].Correct = nil
-		}
+		form = testform.ForParticipant(form)
 		if attempt.ID == "" || assignment.Cancelled {
 			form = nil
 		}

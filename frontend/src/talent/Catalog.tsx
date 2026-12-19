@@ -40,7 +40,7 @@ function Groups({ catalog, request }: { catalog: CatalogData; request: Request }
   </Card>;
 }
 
-type CompetencyForm = { group_id: string; name: string; description?: string; levels: string[] };
+type CompetencyForm = { group_id: string; name: string; description?: string; levels: {description:string;name:string}[] };
 function Competencies({ catalog, request }: { catalog: CatalogData; request: Request }) {
   const [form] = Form.useForm<CompetencyForm>();
   const [editing, setEditing] = useState<Competency | null>(null);
@@ -55,7 +55,8 @@ function Competencies({ catalog, request }: { catalog: CatalogData; request: Req
     && item.name.toLocaleLowerCase('ru').includes(search.trim().toLocaleLowerCase('ru')));
   function edit(row?: Competency) {
     form.resetFields();
-    if (row) form.setFieldsValue({group_id: row.group_id, name: row.name, description: row.description});
+    if (row) form.setFieldsValue({group_id:row.group_id,name:row.name,description:row.description,
+      levels:row.levels.map(level=>({description:level.description,name:level.name || ''}))});
     setEditing(row ?? null); setOpen(true); save.reset();
   }
   return <div className="catalog-grid">
@@ -77,17 +78,19 @@ function Competencies({ catalog, request }: { catalog: CatalogData; request: Req
         {selected.description && <Typography.Paragraph>{selected.description}</Typography.Paragraph>}
         <Table rowKey="level" dataSource={selected.levels} pagination={false} size="small" columns={[
           {title:'Уровень',dataIndex:'level',width:85,render:level=><Tag color="blue">{level}</Tag>},
+          {title:'Название',dataIndex:'name',render:name=>name || 'Без названия'},
           {title:'Описание',dataIndex:'description'},
         ]}/>
       </> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={params.has('competency') ? 'Компетенция недоступна' : 'Выберите компетенцию из каталога'} />}
     </Card>
     <Modal open={open} title={editing ? 'Изменение компетенции' : 'Новая компетенция'} footer={null}
       onCancel={() => setOpen(false)} forceRender width={660}>
-    <Form form={form} layout="vertical" initialValues={{ levels: ['', ''] }} onFinish={values => {
+    <Form form={form} layout="vertical" initialValues={{ levels: [{name:'',description:''},{name:'',description:''}] }} onFinish={values => {
       const body = { group_id: values.group_id, name: values.name, description: values.description ?? '' };
+      const names=values.levels?.map((level:CompetencyForm['levels'][number])=>level.name);
       save.mutate(editing
-        ? { path: '/competencies/' + editing.id, body: { ...body, revision: editing.revision }, method: 'PUT' }
-        : { path: '/competencies', body: { ...body, levels: values.levels } });
+        ? { path: '/competencies/' + editing.id, body: { ...body, revision:editing.revision, level_names:editing.levels.some(level=>!level.name)?names:undefined }, method: 'PUT' }
+        : { path: '/competencies', body: { ...body, levels: values.levels.map((level:CompetencyForm['levels'][number])=>level.description), level_names:names } });
     }}>
       <div className="form-grid">
         <Form.Item name="group_id" label="Группа" rules={required}><Select options={catalog.groups.map(item => ({ value: item.id, label: item.name }))} /></Form.Item>
@@ -96,13 +99,18 @@ function Competencies({ catalog, request }: { catalog: CatalogData; request: Req
       <Form.Item name="description" label="Описание"><Input.TextArea maxLength={2000} /></Form.Item>
       {!editing && <Form.List name="levels">{(fields, { add, remove }) => <>
         {fields.map((field, index) => <Form.Item key={field.key} label={`Описание уровня ${index + 1}`}>
+          <Form.Item name={[field.name,'name']} label={`Название уровня ${index+1}`} rules={required}><Input maxLength={200}/></Form.Item>
           <Space.Compact block>
-            <Form.Item name={field.name} noStyle rules={required}><Input.TextArea autoSize maxLength={1000} aria-label={`Описание уровня ${index + 1}`} /></Form.Item>
+            <Form.Item name={[field.name,'description']} noStyle rules={required}><Input.TextArea autoSize maxLength={1000} aria-label={`Описание уровня ${index + 1}`} /></Form.Item>
             {index === fields.length - 1 && fields.length > 2 && <Button onClick={() => remove(index)}>Убрать уровень</Button>}
           </Space.Compact>
         </Form.Item>)}
-        <Form.Item><Button disabled={fields.length >= 20} onClick={() => add('')}>Добавить уровень</Button></Form.Item>
+        <Form.Item><Button disabled={fields.length >= 20} onClick={() => add({name:'',description:''})}>Добавить уровень</Button></Form.Item>
       </>}</Form.List>}
+      {editing?.levels.some(level=>!level.name) && <Form.List name="levels">{fields=>fields.map((field,index)=><Form.Item
+        key={field.key} name={[field.name,'name']} label={`Название уровня ${index+1}`} extra={editing.levels[index]?.description} rules={required}>
+        <Input maxLength={200} disabled={!!editing.levels[index]?.name}/>
+      </Form.Item>)}</Form.List>}
       <TalentError error={save.error} />
       <Space wrap><Button type="primary" htmlType="submit" loading={save.isPending}>Сохранить компетенцию</Button><Button onClick={() => setOpen(false)}>Отмена</Button></Space>
     </Form>
@@ -124,7 +132,7 @@ function RequirementFields({ competencies }: { competencies: Competency[] }) {
             options={competencies.filter(item => !selected.has(item.id)).map(item => ({ value: item.id, label: item.name }))} />
         </Form.Item>
         <Form.Item name={[field.name, 'level']} label="Требуемый уровень" rules={required}>
-          <Select style={{ minWidth: 220 }} disabled={!competency} options={competency?.levels.map(level => ({ value: level.level, label: `${level.level} · ${level.description}` }))} />
+          <Select style={{ minWidth: 220 }} disabled={!competency} options={competency?.levels.map(level => ({ value: level.level, label: `${level.name || level.level} · ${level.description}` }))} />
         </Form.Item>
         <Button disabled={fields.length === 1} onClick={() => remove(index)}>Убрать требование</Button>
       </Space>;

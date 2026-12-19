@@ -34,9 +34,17 @@ async function run() {
     await section.press('ArrowDown');
     await manager.getByText('Личный архив',{exact:true}).click();
     const row = manager.getByRole('row').filter({has:manager.getByRole('cell',{name:title,exact:true})});
+    await row.getByRole('button',{name:'Предпросмотр',exact:true}).click();
+    const preview=manager.getByRole('dialog',{name:'Предпросмотр от лица сотрудника'});
+    await preview.getByRole('button',{name:'Начать тест'}).click();
+    await preview.getByLabel(/Проверить форму/).fill('Пробный ответ');
+    await preview.getByRole('button',{name:'Отправить ответы'}).click();
+    await preview.getByText('Предпросмотр завершён. Ответы не сохранены.').waitFor();
+    await manager.keyboard.press('Escape');
+    await preview.waitFor({state:'hidden'});
     const publish = row.getByRole('button',{name:'Опубликовать',exact:true});
     await publish.waitFor();
-    const archiveUrl = testsUrl + '?scope=archive&q=';
+    const archiveUrl = testsUrl + '?scope=archive&q=&page=1&page_size=20';
     await manager.route(archiveUrl, route => route.fulfill({status:503,json:{code:'UNAVAILABLE'}}),{times:1});
     const [published, archiveRefresh] = await Promise.all([
       manager.waitForResponse(response => response.request().method() === 'PUT' && response.url() === testsUrl + '/' + draft.id),

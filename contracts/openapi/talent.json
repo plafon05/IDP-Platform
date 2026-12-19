@@ -978,10 +978,38 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/TestVersion"
-                  }
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TestVersion"
+                      }
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "page": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "default": 1
+                    },
+                    "page_size": {
+                      "type": "integer",
+                      "enum": [
+                        20,
+                        50,
+                        100
+                      ],
+                      "default": 20
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "page",
+                    "page_size",
+                    "total"
+                  ]
                 }
               }
             }
@@ -1021,6 +1049,81 @@
               "enum": [
                 "archive",
                 "library"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "enum": [
+                20,
+                50,
+                100
+              ],
+              "default": 20
+            }
+          },
+          {
+            "name": "topic",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "author",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "description": "Search by author name or exact Employee ID"
+          },
+          {
+            "name": "competency_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "profile_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "difficulty",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "",
+                "easy",
+                "medium",
+                "hard"
               ]
             }
           }
@@ -1154,10 +1257,38 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/TestVersion"
-                  }
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TestVersion"
+                      }
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "page": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "default": 1
+                    },
+                    "page_size": {
+                      "type": "integer",
+                      "enum": [
+                        20,
+                        50,
+                        100
+                      ],
+                      "default": 20
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "page",
+                    "page_size",
+                    "total"
+                  ]
                 }
               }
             }
@@ -1190,6 +1321,30 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "enum": [
+                20,
+                50,
+                100
+              ],
+              "default": 20
+            }
           }
         ]
       }
@@ -1203,10 +1358,38 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/TestAssignmentItem"
-                  }
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TestAssignmentItem"
+                      }
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "page": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "default": 1
+                    },
+                    "page_size": {
+                      "type": "integer",
+                      "enum": [
+                        20,
+                        50,
+                        100
+                      ],
+                      "default": 20
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "page",
+                    "page_size",
+                    "total"
+                  ]
                 }
               }
             }
@@ -1238,6 +1421,30 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "enum": [
+                20,
+                50,
+                100
+              ],
+              "default": 20
             }
           }
         ]
@@ -2097,6 +2304,78 @@
           }
         }
       }
+    },
+    "/tests/{id}/versions/{version}/preview": {
+      "get": {
+        "summary": "Render the participant form without creating an assignment or attempt",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "title": {
+                      "type": "string"
+                    },
+                    "instructions": {
+                      "type": "string",
+                      "maxLength": 10000
+                    },
+                    "form": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TestQuestion"
+                      }
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "instructions",
+                    "form"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Record not found"
+          },
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2210,6 +2489,11 @@
                 "description": {
                   "type": "string",
                   "maxLength": 1000
+                },
+                "name": {
+                  "type": "string",
+                  "nullable": true,
+                  "maxLength": 200
                 }
               }
             }
@@ -2244,6 +2528,16 @@
             },
             "minItems": 2,
             "maxItems": 20
+          },
+          "level_names": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "description": "Names in the order of the level descriptions"
           }
         }
       },
@@ -2270,6 +2564,16 @@
           "revision": {
             "type": "integer",
             "minimum": 1
+          },
+          "level_names": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "description": "Fill names missing from a legacy scale. Existing names and descriptions are immutable."
           }
         }
       },
@@ -2904,6 +3208,47 @@
             "items": {
               "$ref": "#/components/schemas/TestQuestion"
             }
+          },
+          "instructions": {
+            "type": "string",
+            "maxLength": 10000
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "maxItems": 20
+          },
+          "competency_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 100
+          },
+          "profile_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 100
+          },
+          "difficulty": {
+            "type": "string",
+            "enum": [
+              "",
+              "easy",
+              "medium",
+              "hard"
+            ]
+          },
+          "author_name": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -2961,6 +3306,43 @@
             "items": {
               "$ref": "#/components/schemas/TestQuestion"
             }
+          },
+          "instructions": {
+            "type": "string",
+            "maxLength": 10000
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "maxItems": 20
+          },
+          "competency_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 100
+          },
+          "profile_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 100
+          },
+          "difficulty": {
+            "type": "string",
+            "enum": [
+              "",
+              "easy",
+              "medium",
+              "hard"
+            ]
           }
         },
         "required": [
@@ -3051,6 +3433,13 @@
           },
           "cancelled": {
             "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          },
+          "instructions": {
+            "type": "string",
+            "maxLength": 10000
           }
         },
         "required": [

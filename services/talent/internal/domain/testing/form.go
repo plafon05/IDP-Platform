@@ -100,3 +100,14 @@ func Grade(q Question, a Answer) (*int, error) {
 	}
 	return &zero, nil
 }
+
+// ForParticipant returns the form fields shown when taking a test.
+func ForParticipant(form []Question) []Question {
+	visible := slices.Clone(form)
+	for i := range visible {
+		visible[i].Correct = nil
+		visible[i].Points = 0
+		visible[i].Competencies = nil
+	}
+	return visible
+}
