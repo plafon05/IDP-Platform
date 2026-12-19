@@ -3,6 +3,9 @@ bin/
 tmp/
 
 .env
+.env.*
+.secrets/
+.git
 .DS_Store
 
 *.log
