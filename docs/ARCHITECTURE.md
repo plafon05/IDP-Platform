@@ -378,45 +378,35 @@ MinIO — приватные buckets по владельцам: `employee-avatar
 
 ## 14. Репозиторий и этапы реализации
 
-Если репозиторий уже существует, сначала проверить его структуру и код; не уничтожать полезную реализацию. Для нового monorepo рекомендуемая организация:
+Текущая структура репозитория:
 
 ```text
 IDP-Platform/
   AGENTS.md
-  docs/
-    ARCHITECTURE.md
-    FUNCTIONALITY.md
-    FURPS.md
-    FURPS_FUNCTIONAL.md
-    diagrams/                  # исходные C4, если добавлены
-    decisions/                 # короткие ADR только для значимых новых решений
-    implementation-status.md  # реальные статусы, ограничения, проверки
+  README.md
   contracts/
     openapi/
     events/
+  deploy/bootstrap/            # конфигурация LOCAL и инициализация инфраструктуры
+  docs/                        # требования, диаграммы, план и статус реализации
+  frontend/
+    src/app/                   # оболочка SPA, маршрутизация и вход
+  platform/kafkaconsumer/       # общая инфраструктура обработки событий
   services/
     api-gateway/
-    employee-service/
-    talent-service/
-    development-plan-service/
-    notification-service/
-    analytics-service/
-  frontend/
-  deploy/
-    docker/
-    nginx/
-    monitoring/
-    scripts/                   # init/migrate/seed
-  docker-compose.yml
+    employee/
+    talent/
+    development-plan/
+    notification/
+    analytics/
   tests/
   .github/workflows/
   .env.example
-  Makefile
-  go.work                      # при отдельных Go-модулях
-  README.md
+  docker-compose.yml
+  go.work
 ```
 
-Сервис: `cmd/<service>/main.go` (composition root, конфигурация и lifecycle), `internal/domain`, `internal/application`, `internal/transport/http`, `internal/transport/events` где нужно, `internal/infrastructure/{postgres,kafka,s3,...}`, `migrations/`, `sqlc.yaml`, SQL-файлы запросов, `go.mod`, `Dockerfile`. Генерировать sqlc на основе миграций и запросов; generated-код не редактировать. Миграции выполняются отдельной командой до запуска реплик, не одновременно каждым экземпляром; уже выпущенные миграции неизменяемы. Проверять генерацию и актуальность кода в CI. Не создавать пустые папки «на будущее» и не навязывать названия уже рабочим пакетам без необходимости. Общие библиотеки — только действительно общие технические контракты/логирование, не shared domain или общие SQL entities. Зависимости сервисов — через API и события, не импорт внутренних пакетов друг друга. Для каждой итерации фиксировать контракт, миграцию, реализацию, тест, интеграцию и проверяемый результат.
+В рабочих модулях точка входа — `main.go` (composition root, конфигурация и lifecycle). Рекомендуемые границы пакетов: `internal/domain`, `internal/application`, `internal/transport/http`, `internal/transport/events` где нужно, `internal/infrastructure/{postgres,kafka,s3,...}`, `migrations/`, `sqlc.yaml`, SQL-файлы запросов, `go.mod`, `Dockerfile`. Генерировать sqlc на основе миграций и запросов; generated-код не редактировать. Миграции выполняются отдельной командой до запуска реплик, не одновременно каждым экземпляром; уже выпущенные миграции неизменяемы. Проверять генерацию и актуальность кода в CI. Не создавать пустые папки «на будущее» и не навязывать названия уже рабочим пакетам без необходимости. Общие библиотеки — только действительно общие технические контракты/логирование, не shared domain или общие SQL entities. Зависимости сервисов — через API и события, не импорт внутренних пакетов друг друга. Для каждой итерации фиксировать контракт, миграцию, реализацию, тест, интеграцию и проверяемый результат.
 
 Порядок работ:
 
