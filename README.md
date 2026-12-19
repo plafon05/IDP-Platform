@@ -1,6 +1,8 @@
 # IDP Platform
 
 [![CI](https://github.com/plafon05/IDP-Platform/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/plafon05/IDP-Platform/actions/workflows/ci.yml)
+[![Go 1.24](https://img.shields.io/badge/Go-1.24-007D9C)](go.work)
+[![React 18](https://img.shields.io/badge/React-18-087EA4)](frontend/package.json)
 
 Корпоративная платформа развития сотрудников. Объединяет оценку компетенций, индивидуальные планы развития (ИПР), адаптацию, кадровый резерв и аналитику. Локальный режим работает автономно. Корпоративный вход по OIDC, кадровая система (HRIS) и система обучения (LMS) подключаются отдельно.
 
