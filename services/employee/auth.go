@@ -420,10 +420,15 @@ func (a *app) refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if used {
-		if _, err = tx.Exec(r.Context(), "UPDATE sessions SET revoked=true WHERE id=$1", sid); err == nil {
-			err = tx.Commit(r.Context())
+		if _, err = tx.Exec(r.Context(), "UPDATE sessions SET revoked=true WHERE id=$1", sid); err != nil {
+			fail(w, r, http.StatusServiceUnavailable, "UNAVAILABLE")
+			return
 		}
-		fail(w, r, 401, "REFRESH_REUSED")
+		if err = tx.Commit(r.Context()); err != nil {
+			fail(w, r, http.StatusServiceUnavailable, "UNAVAILABLE")
+			return
+		}
+		fail(w, r, http.StatusUnauthorized, "REFRESH_REUSED")
 		return
 	}
 	if _, err = tx.Exec(r.Context(), "UPDATE refresh_tokens SET used=true WHERE hash=$1", digest(cookie.Value)); err != nil {
