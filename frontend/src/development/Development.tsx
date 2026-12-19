@@ -188,7 +188,8 @@ export function Development({ request, user, initialPlan, taskId, initialTab, pl
   const [programFiles, setProgramFiles] = useState<File[]>([]);
   const [source, setSource] = useState<string>();
   const manager = user.roles.includes('manager');
-  const library = manager || user.roles.includes('hr_admin') && user.hr_department_id === null;
+  const catalogAdmin = user.roles.includes('hr_admin') && user.hr_department_id === null;
+  const library = manager || catalogAdmin;
   const tests=useQuery({queryKey:['tests','select'],queryFn:()=>request<TestVersion[]>('/talent/tests'),enabled:manager && !!editor});
   const courses=useQuery({queryKey:['learning'],queryFn:()=>request<Learning>(coursePath)});
   const [search,setSearch]=useState('');const [profileFilter,setProfileFilter]=useState<string>();const [competencyFilter,setCompetencyFilter]=useState<string>();
@@ -228,9 +229,9 @@ export function Development({ request, user, initialPlan, taskId, initialTab, pl
     } catch (error) { setFileError(error); }
   }
   const programActions = (row: Program) => <Space wrap>
-    {row.author_id === user.employee_id && !row.archived && <Button onClick={() => open('program', row)}>Редактировать ПР</Button>}
+    {manager && row.author_id === user.employee_id && !row.archived && <Button onClick={() => open('program', row)}>Редактировать ПР</Button>}
     <Button onClick={() => void request('/development/programs/' + row.id + '/versions').then(value => setHistory({value, timeZone: normalizeTimeZone(row.content.time_zone || organizationZone)})).catch(setFileError)}>Версии ПР</Button>
-    {!row.archived && (row.author_id === user.employee_id || user.roles.includes('hr_admin') && row.published) && <>
+    {!row.archived && (manager && row.author_id === user.employee_id || catalogAdmin && row.published) && <>
       <Button onClick={() => mutation.mutate({ path: '/development/programs/' + row.id + '/commands', body: { action: row.published ? 'unpublish' : 'publish', expected_revision: row.version } })}>{row.published ? 'Снять с публикации' : 'Опубликовать'}</Button>
       <Button danger onClick={() => Modal.confirm({ title: 'Архивировать «' + row.content.title + '»?', okText: 'Архивировать', cancelText: 'Отмена', onOk: () => mutation.mutateAsync({ path: '/development/programs/' + row.id + '/commands', body: { action: 'archive', expected_revision: row.version } }) })}>Архивировать</Button>
     </>}

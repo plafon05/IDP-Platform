@@ -59,16 +59,11 @@ func (a *app) fileAccess(r *http.Request, write bool) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		var author string
-		var published, archived bool
-		err = a.db.QueryRow(r.Context(), "SELECT author_id::text,published,archived FROM programs WHERE id=$1", r.PathValue("id")).Scan(&author, &published, &archived)
+		p, err := a.readProgram(r, allowed)
 		if err != nil {
 			return "", err
 		}
-		if write && (!allowed.IsManager || author != allowed.ActorID || archived) {
-			return "", errForbidden
-		}
-		if !write && (!allowed.IsManager && !allowed.CatalogAdmin || author != allowed.ActorID && (!published || archived)) {
+		if write && (!p.ownedByManager(allowed) || p.Archived) {
 			return "", errForbidden
 		}
 		return allowed.ActorID, nil
@@ -143,38 +138,20 @@ func (a *app) upload(w http.ResponseWriter, r *http.Request, _ access) {
 	}
 	respond(w, 201, map[string]any{"id": id, "filename": name, "size": header.Size})
 }
-func (a *app) download(w http.ResponseWriter, r *http.Request, _ access) {
-	actor, accessErr := a.fileAccess(r, false)
-	if err := accessErr; err != nil {
-		problem(w, r, err)
-		return
-	}
+func (a *app) download(w http.ResponseWriter, r *http.Request, allowed access) {
 	if strings.Contains(r.URL.Path, "/programs/") {
-		var author string
-		var data []byte
-		if err := a.db.QueryRow(r.Context(), "SELECT author_id::text,content FROM programs WHERE id=$1", r.PathValue("id")).Scan(&author, &data); err != nil {
+		p, err := a.readProgram(r, allowed)
+		if err != nil {
 			problem(w, r, err)
 			return
 		}
-		if author != actor {
-			var content domain.Content
-			if err := json.Unmarshal(data, &content); err != nil {
-				problem(w, r, err)
-				return
-			}
-			used := false
-			for _, s := range content.Stages {
-				for _, t := range s.Tasks {
-					if contains(t.Attachments, r.PathValue("attachment")) {
-						used = true
-					}
-				}
-			}
-			if !used {
-				problem(w, r, errForbidden)
-				return
-			}
+		if !p.ownedByManager(allowed) && !programUsesAttachment(p.Content, r.PathValue("attachment")) {
+			problem(w, r, errForbidden)
+			return
 		}
+	} else if _, err := a.fileAccess(r, false); err != nil {
+		problem(w, r, err)
+		return
 	}
 	var key, name string
 	var size int64
@@ -230,18 +207,37 @@ func (a *app) copyMaterials(ctx context.Context, tx pgx.Tx, p *plan, actor strin
 	return nil
 }
 
-func (a *app) programAttachments(w http.ResponseWriter, r *http.Request, _ access) {
-	actor, err := a.fileAccess(r, false)
+func (a *app) readProgram(r *http.Request, actor access) (program, error) {
+	var p program
+	var data []byte
+	err := a.db.QueryRow(r.Context(), "SELECT author_id::text,published,archived,content FROM programs WHERE id=$1", r.PathValue("id")).Scan(&p.Author, &p.Published, &p.Archived, &data)
+	if err != nil {
+		return p, err
+	}
+	if !p.canRead(actor) {
+		return p, errForbidden
+	}
+	return p, json.Unmarshal(data, &p.Content)
+}
+
+func programUsesAttachment(content domain.Content, id string) bool {
+	for _, stage := range content.Stages {
+		for _, task := range stage.Tasks {
+			if contains(task.Attachments, id) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (a *app) programAttachments(w http.ResponseWriter, r *http.Request, actor access) {
+	p, err := a.readProgram(r, actor)
 	if err != nil {
 		problem(w, r, err)
 		return
 	}
-	var author string
-	if err = a.db.QueryRow(r.Context(), "SELECT author_id::text FROM programs WHERE id=$1", r.PathValue("id")).Scan(&author); err != nil {
-		problem(w, r, err)
-		return
-	}
-	if author != actor {
+	if !p.ownedByManager(actor) {
 		problem(w, r, errForbidden)
 		return
 	}

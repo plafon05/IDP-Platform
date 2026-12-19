@@ -176,7 +176,46 @@ async function run(){
  await root.call('/talent/transitions/'+current.profile_id+'/'+alternate.profile_id,{description:'Другая цель'},204,'PUT');
  await employeeAgain.call('/talent/people/'+employee.id+'/career-goal',{profile_id:alternate.profile_id,version:1,revision:1},204,'PUT');
  assert.equal((await manager.call(dev+'/plans/'+based.id)).plan.basis.career_goal.id,based.basis.career_goal.id);
- program=await manager.call(dev+'/programs/'+program.id+'/commands',cmd({action:'archive',expected_revision:program.version}));
+ const programPath=dev+'/programs/'+program.id;
+ const managerRecord=await root.call('/employees/'+manager.id);
+ const changeManagerRoles=async (roles, hr_department_id=null)=>{
+  const {profile}=await root.call('/employees/'+manager.id);
+  await root.call('/employees/'+manager.id,{...profile,roles,hr_department_id},200,'PUT');
+  await manager.call(programPath+'/commands',cmd({action:'archive',expected_revision:program.version}),401);
+  Object.assign(manager,await login(manager.email,manager.password));
+ };
+ const department=await root.call('/departments',{name:'Scoped '+suffix},201);
+ const privateProgram=await manager.call(dev+'/programs',cmd({content:programContent}));
+ const publish=cmd({action:'publish',expected_revision:program.version});
+ await changeManagerRoles(['employee']);
+ for(const action of ['publish','unpublish','archive','edit']){
+  await manager.call(programPath+'/commands',cmd({action,expected_revision:program.version,content:program.content}),403);
+ }
+ await manager.call(programPath+'/versions',undefined,403);
+ await manager.call(programPath+'/attachments',undefined,403);
+ await manager.call(programPath+'/attachments/'+file.id,undefined,403);
+ await manager.call(programPath+'/attachments',material,403);
+ await changeManagerRoles(['employee','hr_admin'],department.id);
+ await manager.call(programPath+'/commands',publish,403);
+ await changeManagerRoles(['employee','hr_admin']);
+ assert(!(await manager.call(dev+'/programs')).some(p=>p.id===privateProgram.id));
+ assert.deepEqual(await manager.call(dev+'/programs/'+privateProgram.id+'/versions'),[]);
+ await manager.call(programPath+'/commands',publish,403);
+ await changeManagerRoles(['employee','manager','hr_admin']);
+ program=await manager.call(programPath+'/commands',publish);
+ const unpublish=cmd({action:'unpublish',expected_revision:program.version});
+ const archive=cmd({action:'archive',expected_revision:program.version});
+ const transitionResults=await Promise.allSettled([
+  manager.call(programPath+'/commands',unpublish).catch(()=>manager.call(programPath+'/commands',unpublish,409)),
+  manager.call(programPath+'/commands',archive).catch(()=>manager.call(programPath+'/commands',archive,409)),
+ ]);
+ assert(transitionResults.every(result=>result.status==='fulfilled'));
+ assert.equal(transitionResults.filter(result=>result.value.code==='VERSION_CONFLICT').length,1);
+ program=transitionResults.find(result=>result.value.id===program.id).value;
+ await changeManagerRoles(['employee']);
+ await manager.call(programPath+'/commands',publish,403);
+ await changeManagerRoles(managerRecord.profile.roles,managerRecord.profile.hr_department_id);
+ if(!program.archived) program=await manager.call(programPath+'/commands',cmd({action:'archive',expected_revision:program.version}));
  assert.equal(await employeeAgain.call(path+'/attachments/'+attachment.id),'Program material');
 
  // Saved credentials are test-only and never printed.

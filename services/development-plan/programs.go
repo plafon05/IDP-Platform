@@ -31,7 +31,7 @@ func (a *app) programs(w http.ResponseWriter, r *http.Request, actor access) {
 
 func (a *app) programList(w http.ResponseWriter, r *http.Request, actor access, publicOnly bool) {
 	rows, err := a.db.Query(r.Context(), `SELECT id::text,author_id::text,version,published,archived,content FROM programs
- WHERE (author_id=$1 AND NOT $2) OR (published AND NOT archived) ORDER BY content->>'title',id`, actor.ActorID, publicOnly)
+ WHERE (author_id=$1 AND $2) OR (published AND NOT archived) ORDER BY content->>'title',id`, actor.ActorID, actor.IsManager && !publicOnly)
 	if err != nil {
 		problem(w, r, err)
 		return
@@ -82,6 +82,25 @@ func contains(values []string, target string) bool {
 	}
 	return false
 }
+func (p program) ownedByManager(actor access) bool {
+	return actor.IsManager && p.Author == actor.ActorID
+}
+
+func (p program) canRead(actor access) bool {
+	return p.ownedByManager(actor) || (actor.IsManager || actor.CatalogAdmin) && p.Published && !p.Archived
+}
+
+func (p program) canRun(actor access, action string) bool {
+	switch action {
+	case "", "edit", "publish":
+		return p.ownedByManager(actor)
+	case "unpublish", "archive":
+		return p.ownedByManager(actor) || actor.CatalogAdmin && p.Published && !p.Archived
+	default:
+		return false
+	}
+}
+
 func (a *app) saveProgram(w http.ResponseWriter, r *http.Request, actor access) {
 	var c command
 	if !input(w, r, &c) {
@@ -89,6 +108,16 @@ func (a *app) saveProgram(w http.ResponseWriter, r *http.Request, actor access) 
 	}
 	if !uuid(c.ID) || len(c.Reason) > 10000 {
 		problem(w, r, errInput)
+		return
+	}
+	switch c.Action {
+	case "", "edit", "publish", "unpublish", "archive":
+	default:
+		problem(w, r, errInput)
+		return
+	}
+	if !actor.IsManager && !actor.CatalogAdmin {
+		problem(w, r, errForbidden)
 		return
 	}
 	tx, err := a.db.Begin(r.Context())
@@ -132,7 +161,7 @@ func (a *app) saveProgram(w http.ResponseWriter, r *http.Request, actor access) 
 			problem(w, r, err)
 			return
 		}
-		if p.Author != actor.ActorID && (!p.Published || !actor.CatalogAdmin) {
+		if !p.canRun(actor, c.Action) {
 			problem(w, r, errForbidden)
 			return
 		}
@@ -164,10 +193,6 @@ func (a *app) saveProgram(w http.ResponseWriter, r *http.Request, actor access) 
 	}
 	switch c.Action {
 	case "", "edit":
-		if !actor.IsManager || p.ID != "" && p.Author != actor.ActorID {
-			problem(w, r, errForbidden)
-			return
-		}
 		if err = domain.Validate(c.Content, false); err != nil {
 			problem(w, r, errInput)
 			return
@@ -248,7 +273,7 @@ func (a *app) programVersions(w http.ResponseWriter, r *http.Request, actor acce
 	}
 	var data json.RawMessage
 	err := a.db.QueryRow(r.Context(), `SELECT COALESCE(jsonb_agg(to_jsonb(v) ORDER BY v.version),'[]') FROM program_versions v JOIN programs p ON p.id=v.program_id
- WHERE p.id=$1 AND (p.author_id=$2 OR (p.published AND v.published AND NOT p.archived))`, r.PathValue("id"), actor.ActorID).Scan(&data)
+ WHERE p.id=$1 AND ((p.author_id=$2 AND $3) OR (p.published AND v.published AND NOT p.archived))`, r.PathValue("id"), actor.ActorID, actor.IsManager).Scan(&data)
 	if err != nil {
 		problem(w, r, err)
 		return
