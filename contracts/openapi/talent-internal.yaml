@@ -29,6 +29,7 @@ paths:
                 required: [actor_id]
                 properties:
                   actor_id: {type: string, format: uuid}
+                  actor_name: {type: string, description: Current display name in a request without a target employee}
                   catalog_admin: {type: boolean}
                   is_manager: {type: boolean}
                   revision: {type: integer, format: int64, minimum: 1}
