@@ -115,6 +115,14 @@ async function enterDate(field, offset) {
   await manager.getByRole('heading',{name,exact:true}).waitFor();
   await manager.getByRole('button',{name:'Назначить',exact:true}).click();
   await enter(employee,email,password,'Employee');
+  await employee.getByRole('link',{name:'Мой профиль',exact:true}).click();
+  const profile=employee.getByRole('main');
+  const [savedAvatar]=await Promise.all([
+    employee.waitForResponse(response=>response.request().method()==='PUT' && new URL(response.url()).pathname==='/api/v1/me/avatar'),
+    profile.locator('input[type="file"]').setInputFiles({name:'avatar.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgSPoPAAHHAWKAn5TOAAAAAElFTkSuQmCC','base64')}),
+  ]);
+  assert.equal(savedAvatar.status(),204);
+  await profile.getByRole('img',{name:/Аватар Браузер/}).waitFor();
   await employee.getByRole('link',{name:'Мой ИПР',exact:true}).click();
   await employee.getByRole('link',{name,exact:true}).click();
   await employee.getByRole('link',{name:'Отправить результат',exact:true}).click();

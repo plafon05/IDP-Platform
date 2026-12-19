@@ -35,7 +35,7 @@ export async function api<T>(path: string, body?: unknown, method = body === und
       INVALID_POSITION: 'Выберите существующую кадровую должность',
       INVALID_POSITION_PROFILE: 'Выберите существующий профиль должности',
       PROJECTION_PENDING: 'Кадровые данные обновляются. Повторите через несколько секунд',
-      INVALID_INPUT: 'Проверьте введённые данные',
+      INVALID_INPUT: 'Проверьте введённые данные', INVALID_AVATAR: 'Загрузите изображение JPEG или PNG до 5 МБ и 2048 × 2048 пикселей',
       UNAVAILABLE: 'Сервис временно недоступен', NOT_FOUND: 'Запись не найдена',
       INVALID_PASSWORD: 'Пароль должен содержать от 12 до 128 байт', VERSION_CONFLICT: 'Запись уже изменена. Обновите страницу',
     };
@@ -43,7 +43,7 @@ export async function api<T>(path: string, body?: unknown, method = body === und
   }
   if (response.status === 204 || response.status === 202 && !path.startsWith('/analytics/')) return undefined as T;
   const type = response.headers.get('Content-Type') ?? '';
-  return (type.startsWith('application/octet-stream') || path.startsWith('/analytics/reports/') && path.endsWith('/file')
+  return (type.startsWith('application/octet-stream') || type.startsWith('image/') || path.startsWith('/analytics/reports/') && path.endsWith('/file')
     ? await response.blob() : await response.json()) as T;
 }
 export async function openNotificationStream(after: number, signal: AbortSignal): Promise<Response> {

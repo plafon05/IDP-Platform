@@ -32,6 +32,10 @@ services:
       - ./.secrets/gateway.pub:/keys/gateway.pub:ro
     build: ./services/employee
     environment:
+      EMPLOYEE_MINIO_USER: ${EMPLOYEE_MINIO_USER:?Set EMPLOYEE_MINIO_USER}
+      EMPLOYEE_MINIO_PASSWORD: ${EMPLOYEE_MINIO_PASSWORD:?Set EMPLOYEE_MINIO_PASSWORD}
+      EMPLOYEE_MINIO_ENDPOINT: ${EMPLOYEE_MINIO_ENDPOINT:-minio:9000}
+      EMPLOYEE_MINIO_TLS: ${EMPLOYEE_MINIO_TLS:-false}
       ANALYTICS_EMPLOYEE_TOKEN: ${ANALYTICS_EMPLOYEE_TOKEN:?Set ANALYTICS_EMPLOYEE_TOKEN}
       NOTIFICATION_EMPLOYEE_TOKEN: ${NOTIFICATION_EMPLOYEE_TOKEN:?Set NOTIFICATION_EMPLOYEE_TOKEN}
       DEVELOPMENT_EMPLOYEE_TOKEN: ${DEVELOPMENT_EMPLOYEE_TOKEN:?Set DEVELOPMENT_EMPLOYEE_TOKEN}
@@ -366,6 +370,8 @@ services:
       context: ./deploy/bootstrap/storage
       target: mc
     environment:
+      EMPLOYEE_MINIO_USER: ${EMPLOYEE_MINIO_USER:?Set EMPLOYEE_MINIO_USER}
+      EMPLOYEE_MINIO_PASSWORD: ${EMPLOYEE_MINIO_PASSWORD:?Set EMPLOYEE_MINIO_PASSWORD}
       REPORT_MINIO_USER: ${REPORT_MINIO_USER:?Set REPORT_MINIO_USER}
       REPORT_MINIO_PASSWORD: ${REPORT_MINIO_PASSWORD:?Set REPORT_MINIO_PASSWORD}
       DEVELOPMENT_MINIO_USER: ${DEVELOPMENT_MINIO_USER:?Set DEVELOPMENT_MINIO_USER}
@@ -380,6 +386,10 @@ services:
           mc mb --ignore-existing local/$$bucket
           mc anonymous set none local/$$bucket
         done
+        printf '%s' '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetBucketLocation"],"Resource":["arn:aws:s3:::avatars"]},{"Effect":"Allow","Action":["s3:GetObject","s3:PutObject","s3:DeleteObject"],"Resource":["arn:aws:s3:::avatars/employees/*"]}]}' >/tmp/employee-policy.json
+        mc admin user add local "$$EMPLOYEE_MINIO_USER" "$$EMPLOYEE_MINIO_PASSWORD"
+        mc admin policy create local employee-avatars /tmp/employee-policy.json
+        mc admin policy attach local employee-avatars --user "$$EMPLOYEE_MINIO_USER"
         printf '%s' '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetBucketLocation"],"Resource":["arn:aws:s3:::attachments"]},{"Effect":"Allow","Action":["s3:GetObject","s3:PutObject","s3:DeleteObject"],"Resource":["arn:aws:s3:::attachments/*"]}]}' >/tmp/development-policy.json
         mc admin user add local "$$DEVELOPMENT_MINIO_USER" "$$DEVELOPMENT_MINIO_PASSWORD"
         mc admin policy create local development-attachments /tmp/development-policy.json

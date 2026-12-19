@@ -2087,6 +2087,95 @@
           }
         ]
       }
+    },
+    "/api/v1/me/avatar": {
+      "put": {
+        "summary": "Replace the signed-in employee’s avatar",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "JPEG or PNG, maximum 5 MiB and 2048 by 2048 pixels"
+                  }
+                },
+                "required": [
+                  "file"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Avatar saved"
+          },
+          "400": {
+            "description": "Invalid image"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "503": {
+            "description": "Storage unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/employees/{id}/avatar": {
+      "get": {
+        "summary": "Read an avatar within the current employee scope",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Avatar bytes",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No avatar"
+          },
+          "400": {
+            "description": "Invalid ID"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "503": {
+            "description": "Storage unavailable"
+          }
+        }
+      }
     }
   },
   "components": {

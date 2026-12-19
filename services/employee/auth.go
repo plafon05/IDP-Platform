@@ -26,6 +26,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/minio/minio-go/v7"
 	"idp-platform/employee/internal/domain"
 )
 
@@ -41,6 +42,7 @@ type identity struct {
 	Revision     int64             `json:"auth_revision"`
 }
 type app struct {
+	avatars          *minio.Client
 	keyID            string
 	verificationKeys map[string]*rsa.PublicKey
 	ttl              lifetimes
@@ -229,6 +231,8 @@ func (a *app) challenge(ctx context.Context, tx pgx.Tx, account, email, purpose,
 	return err
 }
 func (a *app) register(mux *http.ServeMux) {
+	mux.HandleFunc("PUT /api/v1/me/avatar", a.protected(a.uploadAvatar))
+	mux.HandleFunc("GET /api/v1/employees/{id}/avatar", a.protected(a.downloadAvatar))
 	a.registerIntegrations(mux)
 	mux.HandleFunc("POST /internal/v1/auth/scope", a.talentScope)
 	mux.HandleFunc("GET /internal/v1/talent/reserve-roster", a.reserveRoster)

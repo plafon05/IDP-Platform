@@ -12,7 +12,7 @@ async function request(token,path,body,expected=200,method){
  for(let attempt=0;attempt<65;attempt++){
   const response=await fetch(origin+'/api/v1'+path,{method:method||(body===undefined?'GET':'POST'),headers:{Origin:origin,...(!(body instanceof FormData)&&{'Content-Type':'application/json'}),...(token&&{Authorization:'Bearer '+token})},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)});
   if(response.status===429&&expected!==429){await response.text();await wait(1000);continue}
-  const data=response.status===204?null:response.headers.get('content-type')?.includes('application/octet-stream')?await response.text():await response.json();
+  const data=response.status===204?null:response.headers.get('content-type')?.includes('application/octet-stream')?await response.text():response.headers.get('content-type')?.startsWith('image/')?await response.arrayBuffer():await response.json();
   assert.equal(response.status,expected,path+' '+(data?.code||''));
   return data;
  }
@@ -73,6 +73,18 @@ async function run(){
  assert.equal(firstPage.items.length,20);
  assert.deepEqual(secondPage.items.map(person=>person.id),[employee.id]);
  assert.deepEqual((await manager.call('/employees?scope=team&q='+encodeURIComponent(employee.email))).items.map(person=>person.id),[employee.id]);
+ {
+  const avatar=new FormData();
+  avatar.append('file',new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgSPoPAAHHAWKAn5TOAAAAAElFTkSuQmCC','base64')],{type:'image/png'}),'portrait.png');
+  const badAvatar=new FormData();
+  badAvatar.append('file',new Blob(['<svg/>'],{type:'image/png'}),'portrait.png');
+  const avatarPath='/employees/'+employee.id+'/avatar';
+  await employee.call(avatarPath,undefined,204);
+  await employee.call('/me/avatar',badAvatar,400,'PUT');
+  await Promise.all([employee.call('/me/avatar',avatar,204,'PUT'),employee.call('/me/avatar',avatar,204,'PUT')]);
+  assert.equal(Buffer.from(await manager.call(avatarPath)).subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+  await outsider.call(avatarPath,undefined,403);
+ }
  const dev='/development',programContent=content('Программа '+suffix);
  const cmd=body=>({command_id:randomUUID(),...body});
  const createProgram=cmd({content:programContent});
@@ -253,6 +265,7 @@ async function run(){
  await manager.call(path,undefined,403);
  await manager.call(path+'/history',undefined,403);
  await manager.call(path+'/attachments/'+attachment.id,undefined,403);
+ await manager.call('/employees/'+employee.id+'/avatar',undefined,403);
  console.log('Stage 5 API: versions, copies, review, history, concurrency, attachments, access and Talent basis passed');
 }
 run().catch(error=>{console.error(error.message);process.exit(1)});

@@ -28,6 +28,8 @@ for link in ("TALENT_GATEWAY", "TALENT_EMPLOYEE", "EMPLOYEE_TALENT","DEVELOPMENT
     defaults[link+"_TOKEN"] = secrets.token_hex(32)
 for principal in ("ADMIN", "EMPLOYEE", "NOTIFICATION", "TALENT","DEVELOPMENT","ANALYTICS"):
     defaults["KAFKA_"+principal+"_PASSWORD"] = secrets.token_hex(24)
+defaults["EMPLOYEE_MINIO_USER"]="idp-employee"
+defaults["EMPLOYEE_MINIO_PASSWORD"]=secrets.token_hex(24)
 defaults["REPORT_MINIO_USER"]="idp-analytics"
 defaults["REPORT_MINIO_PASSWORD"]=secrets.token_hex(24)
 defaults["DEVELOPMENT_MINIO_USER"]="idp-development"

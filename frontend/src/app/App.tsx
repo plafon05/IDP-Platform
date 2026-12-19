@@ -1,8 +1,8 @@
 import { api, hasAccessToken, openNotificationStream, setAccessToken, setAuthMode } from '../shared/api/client';
 import { normalizeTimeZone, OrganizationTimeZone } from '../shared/ui/dateTime';
-import { lazy, Suspense, useState, type ReactNode } from 'react';
-import { QueryClient, QueryClientProvider, useQuery, useMutation } from '@tanstack/react-query';
-import { Alert, Avatar, Button, Card, Checkbox, ConfigProvider, Form, Input, Modal, Result, Select, Space, Spin, Table, Typography } from 'antd';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { QueryClient, QueryClientProvider, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Alert, Avatar, Button, Card, Checkbox, ConfigProvider, Form, Input, Modal, Result, Select, Space, Spin, Table, Typography, Upload } from 'antd';
 import { BrowserRouter, Link, matchPath, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Brand, PageHeading, StatusTag, WorkspaceShell } from './workspace';
 import { availableSections, sections } from './navigation';
@@ -80,13 +80,39 @@ function Login({ onLogin }: { onLogin: () => void }) {
     </Form>
   </AuthFrame>;
 }
+function EmployeeAvatar({id,name,size}:{id:string;name:string;size?:number}) {
+  const [url,setURL]=useState<string>();
+  const image=useQuery({queryKey:['avatar',id],queryFn:()=>api<Blob|undefined>('/employees/'+id+'/avatar'),staleTime:60_000});
+  useEffect(()=>{
+    if (!image.data) {
+      setURL(undefined);
+      return;
+    }
+    const objectURL=URL.createObjectURL(image.data);
+    setURL(objectURL);
+    return ()=>URL.revokeObjectURL(objectURL);
+  },[image.data]);
+  return <Avatar size={size} src={url} alt={url?'Аватар '+name:undefined}>{name.split(/\s+/).slice(0,2).map(part=>part[0]).join('')}</Avatar>;
+}
+
 function Profile({ user, onLogout, corporate }: { user: Identity; onLogout: () => void; corporate: boolean }) {
+  const cache=useQueryClient();
+  const avatar=useMutation({
+    mutationFn:(file:File)=>{
+      const body=new FormData();
+      body.append('file',file);
+      return api('/me/avatar',body,'PUT');
+    },
+    onSuccess:()=>cache.invalidateQueries({queryKey:['avatar',user.employee_id]}),
+  });
   const password = useMutation({ mutationFn: (values: unknown) => api('/me/password', values), onSuccess: onLogout });
   const email = useMutation({ mutationFn: (values: unknown) => api('/me/email', values) });
   return <div className="stack">
-    <Card title="Учётная запись"><div className="person-cell"><Avatar size={48}>{user.full_name.split(/\s+/).slice(0, 2).map(part => part[0]).join('')}</Avatar>
+    <Card title="Учётная запись"><div className="person-cell"><EmployeeAvatar size={48} id={user.employee_id} name={user.full_name}/>
       <div><strong>{user.full_name}</strong><small>{user.email}</small></div>
-    </div></Card>
+    </div><Upload accept="image/jpeg,image/png" showUploadList={false} beforeUpload={file=>{avatar.mutate(file);return false;}}>
+      <Button loading={avatar.isPending}>Загрузить аватар</Button>
+    </Upload><Failure error={avatar.error}/></Card>
     {!corporate && <div className="form-grid"><Card title="Сменить пароль"><Form layout="vertical" onFinish={v => password.mutate(v)}>
       <Form.Item name="current_password" label="Текущий пароль" rules={fieldRules}><Input.Password autoComplete="current-password" /></Form.Item>
       <Form.Item name="password" label="Новый пароль" rules={[{ required: true, min: 12 }]}><Input.Password autoComplete="new-password" /></Form.Item>
@@ -160,7 +186,7 @@ function Directory({ user, corporate, personPath, mode }: {
     </Form></Modal>
     <Table<Employee> rowKey="id" loading={employees.isPending} dataSource={employees.data?.items} className="directory-table" pagination={{ current: page, pageSize, total: employees.data?.total, pageSizeOptions: [20, 50, 100], showSizeChanger: true, onChange: (nextPage, size) => setParams({ ...(search ? {q:search} : {}), page:String(nextPage), size:String(size) }) }} locale={{ emptyText: 'Сотрудников нет' }} columns={[
       { title: 'Сотрудник', render: (_, row) => <div className="person-cell">
-        <Avatar>{row.full_name.split(/\s+/).slice(0, 2).map(part => part[0]).join('')}</Avatar>
+        <EmployeeAvatar id={row.id} name={row.full_name}/>
         <div><strong>{row.full_name}</strong><small>{row.email}</small>
           <small className="directory-mobile-meta">{[row.position, row.active ? 'Активен' : 'Заблокирован'].filter(Boolean).join(' · ')}</small>
           {hr && user.hr_department_id === null && <Typography.Text copyable={{text:row.id,tooltips:['Скопировать ID сотрудника','ID скопирован']}} type="secondary">ID сотрудника</Typography.Text>}

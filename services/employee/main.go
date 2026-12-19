@@ -90,6 +90,11 @@ func main() {
 		logger.Info("bootstrap activation queued")
 		return
 	}
+	application.avatars, err = avatarStorage()
+	if err != nil {
+		logger.Error("invalid avatar storage configuration")
+		os.Exit(1)
+	}
 	integration, err := configureHRIS(application)
 	if err != nil {
 		logger.Error("invalid HRIS configuration")
@@ -106,7 +111,7 @@ func main() {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		state, err := postgres.New(pool).MigrationState(ctx)
-		if err != nil || state.Dirty || state.Version != 6 {
+		if err != nil || state.Dirty || state.Version != 7 {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			json.NewEncoder(w).Encode(map[string]string{"code": "NOT_READY", "message": "Database migration unavailable", "correlation_id": r.Header.Get("X-Request-ID")})
@@ -125,6 +130,8 @@ func main() {
 	defer stop()
 	importDone := make(chan struct{})
 	go func() { defer close(importDone); integration.poll(ctx) }()
+	avatarDone := make(chan struct{})
+	go func() { defer close(avatarDone); application.cleanAvatars(ctx) }()
 	workerDone := make(chan struct{})
 	go func() { defer close(workerDone); application.relay(ctx) }()
 	go func() {
@@ -142,6 +149,7 @@ func main() {
 	}
 	<-workerDone
 	<-importDone
+	<-avatarDone
 }
 
 // correlation creates a server-owned request identifier for every response.
