@@ -21,18 +21,20 @@ const app = process.env.STAGE3_ORIGIN || 'http://localhost:8081';
       await page.getByRole('button', { name: 'Войти', exact: true }).click();
       const identity = await (await identityResponse).json();
       const { access_token: token } = await (await loginResponse).json();
-      async function catalogPost(path, data) {
-        const response = await page.request.post(app + '/api/v1/talent/' + path, {
+      async function post(path, data, status = 201) {
+        const response = await page.request.post(app + '/api/v1' + path, {
           headers: { Origin: app, Authorization: 'Bearer ' + token }, data,
         });
-        assert.equal(response.status(), 201);
+        assert.equal(response.status(), status);
         return response.json();
       }
-      const group = await catalogPost('groups', { name: 'HRIS fixture' });
-      const competency = await catalogPost('competencies', {
+      const positionName = 'HRIS fixture position';
+      await post('/positions', { name: positionName }, 200);
+      const group = await post('/talent/groups', { name: 'HRIS fixture' });
+      const competency = await post('/talent/competencies', {
         name: 'HRIS fixture skill', group_id: group.id, levels: ['Works with guidance', 'Works independently'],
       });
-      await catalogPost('position-profiles', {
+      await post('/talent/position-profiles', {
         name: 'HRIS fixture Developer', requirements: [{ competency_id: competency.id, level: 2 }],
       });
       await page.getByRole('link', { name: 'Интеграции' }).click();
@@ -49,6 +51,8 @@ const app = process.env.STAGE3_ORIGIN || 'http://localhost:8081';
       await page.getByText('Должность и квалификация HRIS', { exact: true }).click();
       await page.getByLabel('Код должности HRIS').fill('dev');
       await page.getByLabel('Код квалификации HRIS').fill('senior');
+      await page.getByLabel('Кадровая должность', { exact: true }).press('ArrowDown');
+      await page.getByText(positionName, { exact: true }).click();
       await page.getByLabel('Профиль должности Talent').press('ArrowDown');
       await page.getByText('HRIS fixture Developer', { exact: true }).click();
       const mapped = page.waitForResponse(response => response.url() === app + '/api/v1/integrations/actions' && response.ok());
