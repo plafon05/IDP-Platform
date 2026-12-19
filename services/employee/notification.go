@@ -58,3 +58,21 @@ func (a *app) notificationRecipient(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"active": active, "email": email, "manager_id": manager})
 }
+
+func (a *app) adaptationAdmins(w http.ResponseWriter, r *http.Request) {
+	if !notificationService(r) {
+		fail(w, r, 401, "UNAUTHORIZED")
+		return
+	}
+	var recipients []string
+	err := a.db.QueryRow(r.Context(), `SELECT ARRAY(
+ SELECT e.id::text FROM employees e JOIN accounts a ON a.employee_id=e.id
+ JOIN role_assignments r ON r.account_id=a.id
+ WHERE r.role='hr_admin' AND r.department_id IS NULL AND e.active AND e.hris_employed
+ ORDER BY e.id)`).Scan(&recipients)
+	if err != nil {
+		fail(w, r, 503, "UNAVAILABLE")
+		return
+	}
+	writeJSON(w, 200, recipients)
+}

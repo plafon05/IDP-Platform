@@ -108,6 +108,8 @@ func (a noticeEvent) spec(action, taskStatus string, plan bool) notificationSpec
 				return notificationSpec{"review", "review_returned", "Задание возвращено на доработку", true, false}
 			}
 		}
+	case "development.adaptation_template_missing.v1":
+		return notificationSpec{"plans", "adaptation_template_missing", "Для нового сотрудника не найден шаблон адаптации", false, false}
 	case "development.adaptation_assigned.v1":
 		return notificationSpec{"plans", "adaptation_assigned", "Назначен персональный план адаптации", true, true}
 	case "development.adaptation_completed.v1":
@@ -132,6 +134,33 @@ func (a noticeEvent) spec(action, taskStatus string, plan bool) notificationSpec
 	return notificationSpec{}
 }
 
+func adaptationAdmins(ctx context.Context, correlation string) ([]string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://employee:8080/internal/v1/notification/adaptation-admins", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("X-Service-Token", os.Getenv("NOTIFICATION_EMPLOYEE_TOKEN"))
+	req.Header.Set("X-Request-ID", correlation)
+	res, err := internalClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, errors.New("Employee adaptation administrators unavailable")
+	}
+	var ids []string
+	if err = json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&ids); err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if !checkpointID(id) {
+			return nil, errors.New("invalid adaptation administrator")
+		}
+	}
+	return ids, nil
+}
+
 func applyNotice(ctx context.Context, tx pgx.Tx, message kafka.Message) error {
 	var event noticeEvent
 	if json.Unmarshal(message.Value, &event) != nil || event.Type == "" {
@@ -139,6 +168,7 @@ func applyNotice(ctx context.Context, tx pgx.Tx, message kafka.Message) error {
 	}
 	var payload struct {
 		Employee   string  `json:"employee_id"`
+		Hire       string  `json:"hire_id"`
 		Plan       *string `json:"plan_id"`
 		Adaptation *string `json:"adaptation_id"`
 		Reminder   *string `json:"reminder_id"`
@@ -148,7 +178,7 @@ func applyNotice(ctx context.Context, tx pgx.Tx, message kafka.Message) error {
 	specWithoutPayload := event.spec("assign", "", false)
 	if specWithoutPayload.kind == "" {
 		return kafkaconsumer.CheckVersion(event.Type,
-			"development.plan_updated.v1", "development.adaptation_updated.v1", "development.adaptation_assigned.v1", "development.adaptation_completed.v1", "development.adaptation_cancelled.v1",
+			"development.plan_updated.v1", "development.adaptation_template_missing.v1", "development.adaptation_updated.v1", "development.adaptation_assigned.v1", "development.adaptation_completed.v1", "development.adaptation_cancelled.v1",
 			"development.checkpoint_reached.v1", "development.deadline_reminder_due.v1", "development.deadline_overdue.v1", "talent.competency_level_changed.v1",
 			"talent.competency_level_changed.v2", "talent.competency_level_pending.v1", "talent.competency_level_pending.v2", "talent.competency_level_rejected.v1", "talent.competency_rule_rejected.v1")
 	}
@@ -156,10 +186,14 @@ func applyNotice(ctx context.Context, tx pgx.Tx, message kafka.Message) error {
 		event.Aggregate != string(message.Key) || event.Schema != 1 || !checkpointID(payload.Employee) {
 		return kafkaconsumer.ErrInvalid
 	}
+	missingTemplate := event.Type == "development.adaptation_template_missing.v1"
+	if missingTemplate && payload.Hire != event.Aggregate {
+		return kafkaconsumer.ErrInvalid
+	}
 	if payload.Plan == nil {
 		payload.Plan = payload.Adaptation
 	}
-	if payload.Plan != nil && !checkpointID(*payload.Plan) || strings.HasPrefix(event.Type, "development.") && payload.Plan == nil ||
+	if payload.Plan != nil && !checkpointID(*payload.Plan) || strings.HasPrefix(event.Type, "development.") && payload.Plan == nil && !missingTemplate ||
 		payload.Reminder != nil && !checkpointID(*payload.Reminder) {
 		return kafkaconsumer.ErrInvalid
 	}
@@ -203,6 +237,18 @@ func applyNotice(ctx context.Context, tx pgx.Tx, message kafka.Message) error {
 		if err != nil || !valid {
 			return err
 		}
+	}
+	if missingTemplate {
+		recipients, err := adaptationAdmins(ctx, event.Correlation)
+		if err != nil {
+			return err
+		}
+		for _, recipient := range recipients {
+			if err = createNotice(ctx, tx, event, spec, recipient, nil, nil); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	scope, err := recipientFor(ctx, payload.Employee)
 	if err != nil {

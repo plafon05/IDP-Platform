@@ -33,6 +33,9 @@ async function run() {
     test_version_id:data.test_version_id,task_revision:1,result_id:randomUUID(),completed:true,score:null,finalized_at:date};
   test(talent,envelope('talent.test_result_finalized.v1',data.assignment_id,result));
   test(talent,envelope('talent.test_result_finalized.v1',data.assignment_id,{...result,answers:['private']}),false);
+  const hire={hire_id:randomUUID(),employee_id:data.employee_id};
+  test(dev,envelope('development.adaptation_template_missing.v1',hire.hire_id,hire));
+  test(dev,envelope('development.adaptation_template_missing.v1',hire.hire_id,{hire_id:hire.hire_id}),false);
   const checkpoint={plan_id:data.plan_id,checkpoint_id:randomUUID(),employee_id:data.employee_id,manager_id:null,reached_at:date};
   test(dev,envelope('development.checkpoint_reached.v1',checkpoint.checkpoint_id,checkpoint));
   const rule={rule_execution_id:randomUUID(),rule_id:randomUUID(),rule_revision:1,plan_id:checkpoint.plan_id,checkpoint_id:checkpoint.checkpoint_id,

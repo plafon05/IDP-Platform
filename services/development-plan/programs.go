@@ -13,12 +13,13 @@ import (
 )
 
 type program struct {
-	ID        string         `json:"id"`
-	Author    string         `json:"author_id"`
-	Version   int64          `json:"version"`
-	Published bool           `json:"published"`
-	Archived  bool           `json:"archived"`
-	Content   domain.Content `json:"content"`
+	ID               string         `json:"id"`
+	Author           string         `json:"author_id"`
+	Version          int64          `json:"version"`
+	Published        bool           `json:"published"`
+	PublishedVersion *int64         `json:"published_version"`
+	Archived         bool           `json:"archived"`
+	Content          domain.Content `json:"content"`
 }
 
 func (a *app) programs(w http.ResponseWriter, r *http.Request, actor access) {
@@ -30,8 +31,10 @@ func (a *app) programs(w http.ResponseWriter, r *http.Request, actor access) {
 }
 
 func (a *app) programList(w http.ResponseWriter, r *http.Request, actor access, publicOnly bool) {
-	rows, err := a.db.Query(r.Context(), `SELECT id::text,author_id::text,version,published,archived,content FROM programs
- WHERE (author_id=$1 AND $2) OR (published AND NOT archived) ORDER BY content->>'title',id`, actor.ActorID, actor.IsManager && !publicOnly)
+	rows, err := a.db.Query(r.Context(), `SELECT p.id::text,p.author_id::text,p.version,p.published,p.archived,p.published_version,
+ CASE WHEN p.author_id=$1 AND $2 THEN p.content ELSE v.content END AS visible_content
+ FROM programs p LEFT JOIN program_versions v ON v.program_id=p.id AND v.version=p.published_version
+ WHERE (p.author_id=$1 AND $2) OR (p.published AND NOT p.archived) ORDER BY (CASE WHEN p.author_id=$1 AND $2 THEN p.content ELSE v.content END)->>'title',p.id`, actor.ActorID, actor.IsManager && !publicOnly)
 	if err != nil {
 		problem(w, r, err)
 		return
@@ -46,7 +49,7 @@ func (a *app) programList(w http.ResponseWriter, r *http.Request, actor access, 
 	for rows.Next() {
 		var p program
 		var data []byte
-		if err = rows.Scan(&p.ID, &p.Author, &p.Version, &p.Published, &p.Archived, &data); err == nil {
+		if err = rows.Scan(&p.ID, &p.Author, &p.Version, &p.Published, &p.Archived, &p.PublishedVersion, &data); err == nil {
 			err = json.Unmarshal(data, &p.Content)
 		}
 		if err != nil {
@@ -106,7 +109,7 @@ func (a *app) saveProgram(w http.ResponseWriter, r *http.Request, actor access) 
 	if !input(w, r, &c) {
 		return
 	}
-	if !uuid(c.ID) || len(c.Reason) > 10000 {
+	if !uuid(c.ID) || len(c.Reason) > 10000 || c.Version != nil && (c.Action != "publish" || *c.Version < 1) {
 		problem(w, r, errInput)
 		return
 	}
@@ -153,7 +156,7 @@ func (a *app) saveProgram(w http.ResponseWriter, r *http.Request, actor access) 
 		return
 	}
 	if id != "" {
-		err = tx.QueryRow(r.Context(), "SELECT id::text,author_id::text,version,published,archived,content FROM programs WHERE id=$1 FOR UPDATE", id).Scan(&p.ID, &p.Author, &p.Version, &p.Published, &p.Archived, &data)
+		err = tx.QueryRow(r.Context(), "SELECT id::text,author_id::text,version,published,archived,published_version,content FROM programs WHERE id=$1 FOR UPDATE", id).Scan(&p.ID, &p.Author, &p.Version, &p.Published, &p.Archived, &p.PublishedVersion, &data)
 		if err == nil {
 			err = json.Unmarshal(data, &p.Content)
 		}
@@ -161,20 +164,27 @@ func (a *app) saveProgram(w http.ResponseWriter, r *http.Request, actor access) 
 			problem(w, r, err)
 			return
 		}
-		if !p.canRun(actor, c.Action) {
-			problem(w, r, errForbidden)
-			return
-		}
+	}
+	// A request may have waited for a concurrent program command.
+	actor, err = a.scope(r)
+	if err != nil {
+		problem(w, r, err)
+		return
+	}
+	if id == "" && !actor.IsManager || id != "" && !p.canRun(actor, c.Action) {
+		problem(w, r, errForbidden)
+		return
 	}
 	encoded, _ := json.Marshal(c)
 	sum := sha256.Sum256(encoded)
 	hash := hex.EncodeToString(sum[:])
 	var previousHash string
+	var previousActor *string
 	var response json.RawMessage
 	if id != "" {
-		err = tx.QueryRow(r.Context(), "SELECT fingerprint,response FROM program_commands WHERE program_id=$1 AND command_id=$2", id, c.ID).Scan(&previousHash, &response)
+		err = tx.QueryRow(r.Context(), "SELECT fingerprint,response,actor_id::text FROM program_commands WHERE program_id=$1 AND command_id=$2", id, c.ID).Scan(&previousHash, &response, &previousActor)
 		if err == nil {
-			if previousHash != hash {
+			if previousHash != hash || previousActor != nil && *previousActor != actor.ActorID {
 				problem(w, r, errConflict)
 				return
 			}
@@ -191,6 +201,15 @@ func (a *app) saveProgram(w http.ResponseWriter, r *http.Request, actor access) 
 			return
 		}
 	}
+	var publicContent domain.Content
+	if p.Published && !p.ownedByManager(actor) {
+		err = tx.QueryRow(r.Context(), "SELECT content FROM program_versions WHERE program_id=$1 AND version=$2", p.ID, p.PublishedVersion).Scan(&publicContent)
+		if err != nil {
+			problem(w, r, err)
+			return
+		}
+	}
+	var publishedSnapshot bool
 	switch c.Action {
 	case "", "edit":
 		if err = domain.Validate(c.Content, false); err != nil {
@@ -224,11 +243,23 @@ func (a *app) saveProgram(w http.ResponseWriter, r *http.Request, actor access) 
 		}
 	case "publish":
 		p.Published = true
-	case "unpublish":
+		if c.Version == nil {
+			// Legacy callers publish the current content as a new revision.
+			next := p.Version + 1
+			p.PublishedVersion = &next
+			publishedSnapshot = true
+		} else {
+			tag, updateErr := tx.Exec(r.Context(), "UPDATE program_versions SET published=true WHERE program_id=$1 AND version=$2", p.ID, *c.Version)
+			err = updateErr
+			if err == nil && tag.RowsAffected() != 1 {
+				err = pgx.ErrNoRows
+			}
+			p.PublishedVersion = c.Version
+		}
+	case "unpublish", "archive":
 		p.Published = false
-	case "archive":
-		p.Published = false
-		p.Archived = true
+		p.PublishedVersion = nil
+		p.Archived = c.Action == "archive"
 	default:
 		err = errInput
 	}
@@ -244,18 +275,21 @@ func (a *app) saveProgram(w http.ResponseWriter, r *http.Request, actor access) 
 	} else {
 		p.Version++
 		body, _ := json.Marshal(p.Content)
-		_, err = tx.Exec(r.Context(), "UPDATE programs SET version=$2,published=$3,archived=$4,content=$5 WHERE id=$1", p.ID, p.Version, p.Published, p.Archived, body)
+		_, err = tx.Exec(r.Context(), "UPDATE programs SET version=$2,published=$3,archived=$4,content=$5,published_version=$6 WHERE id=$1", p.ID, p.Version, p.Published, p.Archived, body, p.PublishedVersion)
 	}
 	if err == nil {
 		body, _ := json.Marshal(p.Content)
-		_, err = tx.Exec(r.Context(), "INSERT INTO program_versions(program_id,version,author_id,reason,content,published) VALUES($1,$2,$3,$4,$5,$6)", p.ID, p.Version, actor.ActorID, c.Reason, body, p.Published)
+		_, err = tx.Exec(r.Context(), "INSERT INTO program_versions(program_id,version,author_id,reason,content,published) VALUES($1,$2,$3,$4,$5,$6)", p.ID, p.Version, actor.ActorID, c.Reason, body, publishedSnapshot)
+	}
+	if !p.ownedByManager(actor) {
+		p.Content = publicContent
 	}
 	if err == nil {
 		body, _ := json.Marshal(p)
-		_, err = tx.Exec(r.Context(), "INSERT INTO program_commands(program_id,command_id,fingerprint,response) VALUES($1,$2,$3,$4)", p.ID, c.ID, hash, body)
+		_, err = tx.Exec(r.Context(), "INSERT INTO program_commands(program_id,command_id,fingerprint,response,actor_id) VALUES($1,$2,$3,$4,$5)", p.ID, c.ID, hash, body, actor.ActorID)
 	}
 	if err == nil {
-		err = enqueue(r.Context(), tx, r, "development.program_updated.v1", p.ID, p.Version, map[string]any{"program_id": p.ID, "version": p.Version, "published": p.Published, "archived": p.Archived})
+		err = enqueue(r.Context(), tx, r, "development.program_updated.v1", p.ID, p.Version, map[string]any{"program_id": p.ID, "version": p.Version, "published": p.Published, "archived": p.Archived, "published_version": p.PublishedVersion})
 	}
 	if err == nil {
 		err = tx.Commit(r.Context())
@@ -272,8 +306,11 @@ func (a *app) programVersions(w http.ResponseWriter, r *http.Request, actor acce
 		return
 	}
 	var data json.RawMessage
-	err := a.db.QueryRow(r.Context(), `SELECT COALESCE(jsonb_agg(to_jsonb(v) ORDER BY v.version),'[]') FROM program_versions v JOIN programs p ON p.id=v.program_id
- WHERE p.id=$1 AND ((p.author_id=$2 AND $3) OR (p.published AND v.published AND NOT p.archived))`, r.PathValue("id"), actor.ActorID, actor.IsManager).Scan(&data)
+	err := a.db.QueryRow(r.Context(), `SELECT COALESCE((
+ SELECT jsonb_agg(to_jsonb(v) ORDER BY v.version) FROM program_versions v
+ WHERE v.program_id=p.id AND ((p.author_id=$2 AND $3) OR v.published)), '[]')
+ FROM programs p WHERE p.id=$1 AND ((p.author_id=$2 AND $3) OR (p.published AND NOT p.archived))`,
+		r.PathValue("id"), actor.ActorID, actor.IsManager).Scan(&data)
 	if err != nil {
 		problem(w, r, err)
 		return

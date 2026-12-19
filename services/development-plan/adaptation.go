@@ -248,7 +248,15 @@ func (a *app) assignAdaptation(r *http.Request, tx pgx.Tx, id string, retry bool
  WHERE t.position_id=$1 AND t.active AND (t.department_id IS NULL OR t.department_id=$2)
  ORDER BY (t.department_id IS NOT NULL) DESC LIMIT 1`, position, department).Scan(&source, &author, &version, &template)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "no_template", markHire(ctx, tx, id, "no_template", position, department)
+		if err = markHire(ctx, tx, id, "no_template", position, department); err != nil {
+			return "", err
+		}
+		tag, err := tx.Exec(ctx, "UPDATE adaptation_hires SET no_template_notified=true WHERE hire_id=$1 AND NOT no_template_notified", id)
+		if err == nil && tag.RowsAffected() == 1 {
+			err = enqueue(ctx, tx, r, "development.adaptation_template_missing.v1", id, 1,
+				map[string]string{"hire_id": id, "employee_id": employee})
+		}
+		return "no_template", err
 	}
 	if err != nil {
 		return "", err

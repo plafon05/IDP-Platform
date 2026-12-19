@@ -193,14 +193,14 @@ func (a *app) createPlan(w http.ResponseWriter, r *http.Request, _ access) {
 		return
 	}
 	if c.Program != nil {
-		if !uuid(*c.Program) || c.Version == nil {
+		if !uuid(*c.Program) || c.Version == nil || *c.Version < 1 {
 			problem(w, r, errInput)
 			return
 		}
 		start, end := c.Content.Start, c.Content.End
 		var data []byte
 		err = tx.QueryRow(r.Context(), `SELECT v.content FROM programs p JOIN program_versions v ON v.program_id=p.id
- WHERE p.id=$1 AND v.version=$2 AND NOT p.archived AND (p.author_id=$3 OR (p.published AND v.published))`, *c.Program, *c.Version, allowed.ActorID).Scan(&data)
+ WHERE p.id=$1 AND v.version=$2 AND NOT p.archived AND (p.author_id=$3 OR (p.published AND v.published)) FOR SHARE OF p`, *c.Program, *c.Version, allowed.ActorID).Scan(&data)
 		if err == nil {
 			err = json.Unmarshal(data, &c.Content)
 		}
@@ -242,7 +242,7 @@ func (a *app) createPlan(w http.ResponseWriter, r *http.Request, _ access) {
 		return
 	}
 	p := plan{Employee: c.Employee, Author: allowed.ActorID, Revision: 1, Status: "draft", Source: c.Program, SourceVersion: c.Version, Content: content}
-	p.Basis, err = a.talentBasis(r, c.Employee)
+	p.Basis, err = a.talentBasis(r, c.Employee, allowed.Revision)
 	if err != nil {
 		problem(w, r, err)
 		return
@@ -298,17 +298,33 @@ func (a *app) getPlan(w http.ResponseWriter, r *http.Request, _ access) {
 	respond(w, 200, map[string]any{"plan": p, "can_manage": allowed.CanAssess, "can_submit": allowed.CanSelf, "comments": comments, "results": results, "attachments": attachments})
 }
 func (a *app) listPlans(w http.ResponseWriter, r *http.Request, actor access) {
-	limit, offset := 50, 0
+	query := r.URL.Query()
+	page, limit := 1, 20
 	var err error
-	if v := r.URL.Query().Get("limit"); v != "" {
-		limit, err = strconv.Atoi(v)
+	if value := query.Get("page_size"); value != "" {
+		limit, err = strconv.Atoi(value)
+	} else if value := query.Get("limit"); value != "" {
+		limit, err = strconv.Atoi(value)
 	}
 	if err != nil || limit != 20 && limit != 50 && limit != 100 {
 		problem(w, r, errInput)
 		return
 	}
-	if v := r.URL.Query().Get("offset"); v != "" {
-		offset, err = strconv.Atoi(v)
+	if value := query.Get("page"); value != "" {
+		page, err = strconv.Atoi(value)
+		if err != nil || page < 1 || page > 1+(int(^uint(0)>>1)/limit) {
+			problem(w, r, errInput)
+			return
+		}
+	}
+	offset := (page - 1) * limit
+	if value := query.Get("offset"); value != "" {
+		offset, err = strconv.Atoi(value)
+		if err != nil || offset < 0 || query.Has("page") || query.Has("page_size") {
+			problem(w, r, errInput)
+			return
+		}
+		page = offset/limit + 1
 	}
 	q := r.URL.Query().Get("q")
 	if err != nil || offset < 0 || len(q) > 200 {
@@ -381,7 +397,7 @@ func (a *app) listPlans(w http.ResponseWriter, r *http.Request, actor access) {
 		}
 		result = append(result, p)
 	}
-	respond(w, 200, map[string]any{"items": result, "total": total})
+	respond(w, 200, map[string]any{"items": result, "page": page, "page_size": limit, "total": total})
 }
 func (a *app) mutatePlan(w http.ResponseWriter, r *http.Request, _ access) {
 	var c command

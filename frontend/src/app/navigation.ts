@@ -12,7 +12,7 @@ export const areas = {
 
 export const sections = [
   { id: 'profile', path: '/profile', title: 'Мой профиль', area: 'personal', icon: UserRound, description: 'Учётная запись и настройки доступа.' },
-  { id: 'talent', path: '/competencies', title: 'Мои компетенции', area: 'personal', icon: Brain, description: 'Требования должности, оценки и карьерные цели.' },
+  { id: 'talent', path: '/competencies', title: 'Компетенции', area: 'personal', icon: Brain, description: 'Требования должности, оценки и карьерные цели.' },
   { id: 'development', path: '/my-plan', title: 'Мой ИПР', area: 'personal', icon: ClipboardList, description: 'Задания, контрольные точки и прогресс развития.' },
   { id: 'adaptation', path: '/adaptation', title: 'Адаптация', area: 'personal', icon: Target, description: 'Персональные планы адаптации.' },
   { id: 'person-learning', path: '/learning', title: 'Обучение', area: 'personal', icon: GraduationCap, description: 'Проверочные тесты и результаты внешнего обучения.' },
@@ -26,7 +26,7 @@ export const sections = [
   { id: 'positions', path: '/positions', title: 'Кадровые должности', area: 'hr', icon: BriefcaseBusiness, description: 'Справочник должностей и сопоставление с профилями.' },
   { id: 'talentCatalog', path: '/catalog', title: 'Компетенции', area: 'hr', icon: Brain, description: 'Каталог компетенций, группы и шкалы уровней.' },
   { id: 'career-catalog', path: '/career', title: 'Карьерные профили', area: 'hr', icon: Target, description: 'Требования профилей должностей и карьерные маршруты.' },
-  { id: 'adaptation-admin', path: '/adaptation-templates', title: 'Шаблоны адаптации', area: 'hr', icon: ClipboardList, description: 'Шаблоны и результаты назначения персональных планов.', global: true },
+  { id: 'adaptation-admin', path: '/adaptation-templates', title: 'Адаптация', area: 'hr', icon: ClipboardList, description: 'Шаблоны и результаты назначения персональных планов.', global: true },
   { id: 'learning', path: '/lms', title: 'Настройки LMS', area: 'hr', icon: GraduationCap, description: 'Источники внешнего обучения и каталог курсов.', global: true },
   { id: 'integrations', path: '/integrations', title: 'Интеграции', area: 'hr', icon: Settings, description: 'Синхронизация кадровых данных, сопоставления и история операций.', global: true },
   { id: 'tests', path: '/tests', title: 'Библиотека тестов', area: 'shared', icon: ClipboardCheck, description: 'Версии проверочных тестов и управление публикацией.' },
@@ -46,7 +46,7 @@ export function availableSections({ manager, hr, globalHR }: Access): Navigation
     return [{
       section,
       area: area === 'shared' ? (hr ? 'hr' : 'team') : area === 'team' && id === 'programs' && !manager ? 'hr' : area,
-      title: id === 'talent' && !hr ? 'Компетенции' : section.title,
+      title: section.title,
     }];
   });
 }

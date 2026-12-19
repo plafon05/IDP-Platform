@@ -94,6 +94,7 @@ export function useNotificationInbox({employee,admin,request,openStream,tab,visi
             {title:'Прочтение',render:(_,row)=>row.read_at?'Прочитано':'Новое'},
             {title:'Действия',render:(_,row)=><Space wrap>
               {!row.read_at && <Button onClick={()=>mark(row)}>Прочитано</Button>}
+              {admin && row.kind === 'adaptation_template_missing' && <Link to="/adaptation-templates" onClick={()=>mark(row)}>Открыть адаптацию</Link>}
               {row.plan_id && <Link to={'/plans/'+row.plan_id} state={{from:'/notifications'}} onClick={()=>mark(row)}>Открыть план</Link>}
               {admin && row.mail_status==='failed' && <Button onClick={()=>actions.mutate({path:'/notifications/'+row.id+'/retry-email',method:'POST',body:{}})}>Повторить письмо</Button>}
             </Space>},

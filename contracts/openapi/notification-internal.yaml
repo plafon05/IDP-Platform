@@ -44,6 +44,19 @@ paths:
         '400': {description: Invalid employee ID}
         '401': {description: Service credentials required}
         '503': {description: Recipient lookup unavailable}
+  /internal/v1/notification/adaptation-admins:
+    get:
+      summary: Resolve active organization-wide HR administrators who can manage adaptation templates
+      responses:
+        '200':
+          description: Authorized employee IDs
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {type: string, format: uuid}
+        '401': {description: Service credentials required}
+        '503': {description: Recipient lookup unavailable}
 components:
   securitySchemes:
     NotificationEmployeeToken: {type: apiKey, in: header, name: X-Service-Token}

@@ -29,6 +29,13 @@
             },
             "archived": {
               "type": "boolean"
+            },
+            "published_version": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
             }
           },
           "required": [
@@ -910,6 +917,30 @@
             "adaptation",
             "status",
             "stages"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "event_type": {
+          "const": "development.adaptation_template_missing.v1"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "hire_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "employee_id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "hire_id",
+            "employee_id"
           ]
         }
       }

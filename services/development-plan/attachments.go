@@ -145,9 +145,21 @@ func (a *app) download(w http.ResponseWriter, r *http.Request, allowed access) {
 			problem(w, r, err)
 			return
 		}
-		if !p.ownedByManager(allowed) && !programUsesAttachment(p.Content, r.PathValue("attachment")) {
-			problem(w, r, errForbidden)
-			return
+		if !p.ownedByManager(allowed) {
+			var visible bool
+			err = a.db.QueryRow(r.Context(), `SELECT EXISTS(
+ SELECT 1 FROM program_versions v
+ CROSS JOIN LATERAL jsonb_array_elements(v.content->'stages') s
+ CROSS JOIN LATERAL jsonb_array_elements(s->'tasks') t
+ WHERE v.program_id=$1 AND v.published AND (t->'attachments') ? $2)`,
+				r.PathValue("id"), r.PathValue("attachment")).Scan(&visible)
+			if err != nil || !visible {
+				if err == nil {
+					err = errForbidden
+				}
+				problem(w, r, err)
+				return
+			}
 		}
 	} else if _, err := a.fileAccess(r, false); err != nil {
 		problem(w, r, err)
@@ -209,26 +221,14 @@ func (a *app) copyMaterials(ctx context.Context, tx pgx.Tx, p *plan, actor strin
 
 func (a *app) readProgram(r *http.Request, actor access) (program, error) {
 	var p program
-	var data []byte
-	err := a.db.QueryRow(r.Context(), "SELECT author_id::text,published,archived,content FROM programs WHERE id=$1", r.PathValue("id")).Scan(&p.Author, &p.Published, &p.Archived, &data)
+	err := a.db.QueryRow(r.Context(), "SELECT author_id::text,published,archived FROM programs WHERE id=$1", r.PathValue("id")).Scan(&p.Author, &p.Published, &p.Archived)
 	if err != nil {
 		return p, err
 	}
 	if !p.canRead(actor) {
 		return p, errForbidden
 	}
-	return p, json.Unmarshal(data, &p.Content)
-}
-
-func programUsesAttachment(content domain.Content, id string) bool {
-	for _, stage := range content.Stages {
-		for _, task := range stage.Tasks {
-			if contains(task.Attachments, id) {
-				return true
-			}
-		}
-	}
-	return false
+	return p, nil
 }
 
 func (a *app) programAttachments(w http.ResponseWriter, r *http.Request, actor access) {

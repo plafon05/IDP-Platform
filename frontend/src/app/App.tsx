@@ -111,11 +111,11 @@ function Directory({ user, corporate, personPath, mode }: {
   const requestedPage = Number(params.get('page'));
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
   const requestedSize = Number(params.get('size'));
-  const pageSize = [20,50,100].includes(requestedSize) ? requestedSize : 50;
+  const pageSize = [20,50,100].includes(requestedSize) ? requestedSize : 20;
   const search = params.get('q') || '';
   const [managerSearch, setManagerSearch] = useState('');
-  const employees = useQuery({ queryKey: ['employees', mode, page, pageSize, search], queryFn: () => api<{ items: Employee[]; total: number }>('/employees?scope='+(mode==='employees'?'':'team')+'&limit='+pageSize+'&offset='+((page-1)*pageSize)+'&q='+encodeURIComponent(search)) });
-  const managers = useQuery({ queryKey: ['managerOptions', managerSearch], queryFn: () => api<{items: Employee[]}>('/employees?limit=100&q='+encodeURIComponent(managerSearch)), enabled: open });
+  const employees = useQuery({ queryKey: ['employees', mode, page, pageSize, search], queryFn: () => api<{ items: Employee[]; total: number }>('/employees?scope='+(mode==='employees'?'':'team')+'&page_size='+pageSize+'&page='+page+'&q='+encodeURIComponent(search)) });
+  const managers = useQuery({ queryKey: ['managerOptions', managerSearch], queryFn: () => api<{items: Employee[]}>('/employees?page_size=100&q='+encodeURIComponent(managerSearch)), enabled: open });
   const departments = useQuery({ queryKey: ['departments'], queryFn: () => api<Department[]>('/departments') });
   const save = useMutation({ mutationFn: (values: EmployeeInput) => api('/employees' + (editing ? '/' + editing : ''), values, editing ? 'PUT' : 'POST'),
     onSuccess: async () => { setOpen(false); form.resetFields(); await client.invalidateQueries({ queryKey: ['employees'] }); } });
@@ -132,7 +132,7 @@ function Directory({ user, corporate, personPath, mode }: {
       extra={hr && <Button type="primary" onClick={() => { setEditing(null); form.resetFields(); save.reset(); setOpen(true); }}>Создать сотрудника</Button>}>
     <div className="toolbar"><Input.Search className="directory-search" aria-label="Поиск сотрудника"
       placeholder="Имя или электронная почта" maxLength={100} key={search} defaultValue={search} allowClear
-      onSearch={value => setParams({...(value.trim() ? {q:value.trim()} : {}), ...(pageSize !== 50 ? {size:String(pageSize)} : {})})} /></div>
+      onSearch={value => setParams({...(value.trim() ? {q:value.trim()} : {}), ...(pageSize !== 20 ? {size:String(pageSize)} : {})})} /></div>
     <Failure error={employees.error || departments.error || loadError} />
     <Modal open={open} title={editing ? 'Карточка сотрудника' : 'Новый сотрудник'} width={690} footer={null} onCancel={() => setOpen(false)} forceRender>
     <Form form={form} layout="vertical" initialValues={{ roles: ['employee'], active: true, position_id: '' }} onFinish={v => save.mutate(v)}>

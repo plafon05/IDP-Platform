@@ -9,7 +9,7 @@ compose = ["docker", "compose", "--env-file", os.environ.get("BOOTSTRAP_ENV_FILE
 if override := os.environ.get("BOOTSTRAP_COMPOSE_OVERRIDE"):
     compose += ["-f", override]
 origin = os.environ.get("EMPLOYEE_TEST_ORIGIN", "http://localhost:8081")
-versions = {"employee": 6, "talent": 12, "development-plan": 8, "notification": 5, "analytics": 3}
+versions = {"employee": 6, "talent": 12, "development-plan": 10, "notification": 5, "analytics": 3}
 
 def run(*args, input=None, check=True):
     return subprocess.run(compose + list(args), input=input, capture_output=True, check=check)

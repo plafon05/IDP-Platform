@@ -52,6 +52,27 @@ async function run(){
  const manager=await person('manager5',{roles:['employee','manager']});
  const employee=await person('employee5',{manager_id:manager.id});
  const outsider=await person('outside5',{roles:['employee','manager']});
+ const teamPage=await manager.call('/employees?scope=team&active_only=true&page=1&page_size=20&q='+encodeURIComponent(employee.email));
+ assert.deepEqual(teamPage.items.map(p=>p.id),[employee.id]);
+ assert.equal(teamPage.total,1);
+ assert.equal(teamPage.page,1);
+ assert.equal(teamPage.page_size,20);
+ assert.deepEqual((await manager.call('/employees?scope=team&page=2&q='+suffix)).items,[]);
+ await employee.call('/employees?scope=team&page=1',undefined,403);
+ await manager.call('/employees?scope=team&page_size=21',undefined,400);
+ for(let group=0;group<5;group++){
+  await Promise.all(Array.from({length:4},(_,idx)=>{
+   const number=group*4+idx;
+   return root.call('/employees',{full_name:'A-Team '+number+' '+suffix,email:'team'+number+'-'+suffix+'@example.test',
+    roles:['employee'],position_id:position,active:true,manager_id:manager.id});
+  }));
+ }
+ const firstPage=await manager.call('/employees?scope=team&page=1&page_size=20');
+ const secondPage=await manager.call('/employees?scope=team&page=2&page_size=20');
+ assert.equal(firstPage.total,21);
+ assert.equal(firstPage.items.length,20);
+ assert.deepEqual(secondPage.items.map(person=>person.id),[employee.id]);
+ assert.deepEqual((await manager.call('/employees?scope=team&q='+encodeURIComponent(employee.email))).items.map(person=>person.id),[employee.id]);
  const dev='/development',programContent=content('Программа '+suffix);
  const cmd=body=>({command_id:randomUUID(),...body});
  const createProgram=cmd({content:programContent});
@@ -65,9 +86,16 @@ async function run(){
  const file=await manager.call(dev+'/programs/'+program.id+'/attachments',material,201);
  program.content.stages[0].tasks[0].attachments=[file.id];
  program=await manager.call(dev+'/programs/'+program.id+'/commands',cmd({action:'edit',expected_revision:program.version,content:program.content,reason:'Материал'}));
- program=await manager.call(dev+'/programs/'+program.id+'/commands',cmd({action:'publish',expected_revision:program.version}));
- const make=cmd({employee_id:employee.id,program_id:program.id,program_version:program.version,content:{start_date:day(-3),end_date:day(30)}});
- assert((await outsider.call(dev+'/programs?q='+encodeURIComponent(suffix))).some(p=>p.id===program.id));
+ const sourceVersion=program.version;
+ const updated={...program.content,title:'Черновик '+suffix};
+ program=await manager.call(dev+'/programs/'+program.id+'/commands',cmd({action:'edit',expected_revision:sourceVersion,content:updated}));
+ program=await manager.call(dev+'/programs/'+program.id+'/commands',cmd({action:'publish',expected_revision:program.version,program_version:sourceVersion}));
+ assert.equal(program.published_version,sourceVersion);
+ assert.equal(program.content.title,updated.title);
+ const make=cmd({employee_id:employee.id,program_id:program.id,program_version:sourceVersion,content:{start_date:day(-3),end_date:day(30)}});
+ assert.equal((await outsider.call(dev+'/programs?q='+encodeURIComponent(suffix))).find(p=>p.id===program.id).content.title,programContent.title);
+ assert.deepEqual((await outsider.call(dev+'/programs/'+program.id+'/versions')).map(v=>v.version),[sourceVersion]);
+ assert.equal(await outsider.call(dev+'/programs/'+program.id+'/attachments/'+file.id),'Program material');
  await employee.call(dev+'/plans',make,403);
  let plan=await manager.call(dev+'/plans',make,201);
  const replay=await manager.call(dev+'/plans',make);assert.equal(replay.id,plan.id);
@@ -199,7 +227,7 @@ async function run(){
  await manager.call(programPath+'/commands',publish,403);
  await changeManagerRoles(['employee','hr_admin']);
  assert(!(await manager.call(dev+'/programs')).some(p=>p.id===privateProgram.id));
- assert.deepEqual(await manager.call(dev+'/programs/'+privateProgram.id+'/versions'),[]);
+ await manager.call(dev+'/programs/'+privateProgram.id+'/versions',undefined,404);
  await manager.call(programPath+'/commands',publish,403);
  await changeManagerRoles(['employee','manager','hr_admin']);
  program=await manager.call(programPath+'/commands',publish);

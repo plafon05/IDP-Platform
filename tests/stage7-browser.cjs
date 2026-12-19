@@ -8,6 +8,14 @@ async function run() {
   const fixture = JSON.parse(await readFile(process.env.STAGE7_FIXTURE || '/tmp/idp-stage7-fixture.json', 'utf8'));
   const browser = await chromium.launch({ headless: true });
   try {
+    const admin=await browser.newPage();
+    await signIn(admin,fixture.origin,fixture.hr);
+    await admin.getByRole('link',{name:'Уведомления',exact:true}).click();
+    await admin.getByText('Для нового сотрудника не найден шаблон адаптации',{exact:true}).first().waitFor();
+    const link=admin.getByRole('link',{name:'Открыть адаптацию',exact:true}).first();
+    await link.click();
+    assert.match(admin.url(),/\/adaptation-templates$/);
+    await admin.close();
     const staff = await browser.newPage();
     const live = staff.waitForResponse(response => response.url().includes('/api/v1/notifications/stream') && response.status() === 200);
     await signIn(staff, fixture.origin, fixture.participant);
@@ -16,7 +24,7 @@ async function run() {
     await staff.getByText('Персональные планы адаптации', {exact:true}).last().waitFor();
     await staff.getByRole('link', { name: /Точный шаблон/ }).click();
     await staff.getByRole('button', { name: 'История ПА' }).waitFor();
-    assert.equal(await staff.getByRole('link', { name: 'Шаблоны адаптации' }).count(), 0);
+    assert.equal(await staff.locator('a[href="/adaptation-templates"]').count(), 0);
     await staff.getByRole('link', { name: 'Уведомления', exact: true }).click();
     const inbox = staff.getByRole('main');
     await inbox.getByRole('tab', { name: 'Входящие' }).waitFor();
@@ -54,7 +62,7 @@ async function run() {
 
     const hr = await browser.newPage();
     await signIn(hr, fixture.origin, fixture.hr);
-    await hr.getByRole('link', { name: 'Шаблоны адаптации', exact: true }).click();
+    await hr.locator('a[href="/adaptation-templates"]').click();
     await hr.getByRole('button', { name: 'Создать шаблон' }).waitFor();
     await hr.getByText('Результаты назначения адаптации', { exact: false }).first().waitFor();
     console.log('Stage 7 Chromium: separate adaptation, HR workspace, inbox, read state, preferences and SSE passed');

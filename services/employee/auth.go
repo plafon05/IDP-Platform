@@ -241,6 +241,7 @@ func (a *app) register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /internal/v1/development/hire/{employee}", a.developmentHire)
 	mux.HandleFunc("POST /internal/v1/notification/scope", a.notificationScope)
 	mux.HandleFunc("GET /internal/v1/notification/recipient/{employee}", a.notificationRecipient)
+	mux.HandleFunc("GET /internal/v1/notification/adaptation-admins", a.adaptationAdmins)
 	mux.HandleFunc("GET /internal/v1/development/adaptation-target", a.adaptationTarget)
 	mux.HandleFunc("GET /internal/v1/talent/snapshot/{kind}", a.talentSnapshot)
 	local := func(handler http.HandlerFunc) http.HandlerFunc {
@@ -902,23 +903,33 @@ func (a *app) get(w http.ResponseWriter, r *http.Request, i identity) {
 	writeJSON(w, 200, map[string]any{"id": employee, "profile": in})
 }
 func (a *app) list(w http.ResponseWriter, r *http.Request, i identity) {
-	limit := 50
-	offset := 0
-	if value := r.URL.Query().Get("limit"); value != "" {
-		parsed, err := strconv.Atoi(value)
-		if err != nil || parsed != 20 && parsed != 50 && parsed != 100 {
-			fail(w, r, 400, "INVALID_PAGINATION")
-			return
-		}
-		limit = parsed
+	query := r.URL.Query()
+	page, limit := 1, 20
+	var err error
+	if value := query.Get("page_size"); value != "" {
+		limit, err = strconv.Atoi(value)
+	} else if value := query.Get("limit"); value != "" {
+		limit, err = strconv.Atoi(value)
 	}
-	if value := r.URL.Query().Get("offset"); value != "" {
-		parsed, err := strconv.Atoi(value)
-		if err != nil || parsed < 0 {
+	if err != nil || limit != 20 && limit != 50 && limit != 100 {
+		fail(w, r, 400, "INVALID_PAGINATION")
+		return
+	}
+	if value := query.Get("page"); value != "" {
+		page, err = strconv.Atoi(value)
+		if err != nil || page < 1 || page > 1+(int(^uint(0)>>1)/limit) {
 			fail(w, r, 400, "INVALID_PAGINATION")
 			return
 		}
-		offset = parsed
+	}
+	offset := (page - 1) * limit
+	if value := query.Get("offset"); value != "" {
+		offset, err = strconv.Atoi(value)
+		if err != nil || offset < 0 || query.Has("page") || query.Has("page_size") {
+			fail(w, r, 400, "INVALID_PAGINATION")
+			return
+		}
+		page = offset/limit + 1
 	}
 	search := r.URL.Query().Get("q")
 	if len(search) > 200 {
@@ -935,17 +946,22 @@ func (a *app) list(w http.ResponseWriter, r *http.Request, i identity) {
 		fail(w, r, 403, "FORBIDDEN")
 		return
 	}
+	activeOnly := query.Get("active_only")
+	if activeOnly != "" && activeOnly != "true" && activeOnly != "false" {
+		fail(w, r, 400, "INVALID_INPUT")
+		return
+	}
 	const selection = ` FROM employees e JOIN accounts a ON a.employee_id=e.id
  WHERE ((NOT $6 AND e.id=$1) OR ($2 AND e.manager_id=$1) OR ($3 AND ($4::uuid IS NULL OR e.department_id=$4)))
- AND (e.full_name ILIKE '%'||$5||'%' OR a.email ILIKE '%'||$5||'%')`
-	args := []any{i.EmployeeID, manager, scope != "team" && has(i, "hr_admin"), i.HRDepartment, search, scope == "team"}
+ AND (e.full_name ILIKE '%'||$5||'%' OR a.email ILIKE '%'||$5||'%') AND (NOT $7 OR (e.active AND e.hris_employed))`
+	args := []any{i.EmployeeID, manager, scope != "team" && has(i, "hr_admin"), i.HRDepartment, search, scope == "team", activeOnly == "true"}
 	var total int
 	if err := a.db.QueryRow(r.Context(), "SELECT count(*)"+selection, args...).Scan(&total); err != nil {
 		fail(w, r, 503, "UNAVAILABLE")
 		return
 	}
 	rows, err := a.db.Query(r.Context(), `SELECT e.id::text,e.full_name,a.email,e.position,(e.active AND e.hris_employed),e.revision`+
-		selection+" ORDER BY e.full_name,e.id LIMIT $7 OFFSET $8", append(args, limit, offset)...)
+		selection+" ORDER BY e.full_name,e.id LIMIT $8 OFFSET $9", append(args, limit, offset)...)
 	if err != nil {
 		fail(w, r, 503, "UNAVAILABLE")
 		return
@@ -966,7 +982,7 @@ func (a *app) list(w http.ResponseWriter, r *http.Request, i identity) {
 		fail(w, r, 503, "UNAVAILABLE")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"items": result, "total": total})
+	writeJSON(w, 200, map[string]any{"items": result, "page": page, "page_size": limit, "total": total})
 }
 func (a *app) departments(w http.ResponseWriter, r *http.Request, i identity) {
 	var result json.RawMessage

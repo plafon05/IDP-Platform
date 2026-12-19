@@ -422,8 +422,28 @@
                     },
                     "total": {
                       "type": "integer"
+                    },
+                    "page": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "default": 1
+                    },
+                    "page_size": {
+                      "type": "integer",
+                      "enum": [
+                        20,
+                        50,
+                        100
+                      ],
+                      "default": 20
                     }
-                  }
+                  },
+                  "required": [
+                    "items",
+                    "page",
+                    "page_size",
+                    "total"
+                  ]
                 }
               }
             }
@@ -511,9 +531,9 @@
                 20,
                 50,
                 100
-              ],
-              "default": 20
-            }
+              ]
+            },
+            "description": "Legacy pagination parameter. Use page and page_size for new clients."
           },
           {
             "in": "query",
@@ -521,7 +541,8 @@
             "schema": {
               "type": "integer",
               "minimum": 0
-            }
+            },
+            "description": "Legacy pagination parameter. Use page and page_size for new clients."
           },
           {
             "name": "kind",
@@ -546,6 +567,30 @@
               ]
             },
             "description": "Restrict the existing authorized plan scope to the actor or other employees."
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "enum": [
+                20,
+                50,
+                100
+              ],
+              "default": 20
+            }
           }
         ]
       },
@@ -1914,6 +1959,61 @@
           }
         ]
       }
+    },
+    "/api/v1/development/plans/{id}/tasks/{task}/history": {
+      "get": {
+        "summary": "Read current or archived task history within the plan scope",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TaskHistoryEntry"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Record not found"
+          },
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2181,6 +2281,13 @@
           },
           "content": {
             "$ref": "#/components/schemas/Content"
+          },
+          "published_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "nullable": true,
+            "description": "Version displayed in the shared library"
           }
         },
         "required": [
@@ -2624,6 +2731,12 @@
           },
           "content": {
             "$ref": "#/components/schemas/Content"
+          },
+          "program_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "For publish only. The selected immutable version. When omitted, publish the current content."
           }
         },
         "required": [
@@ -3087,6 +3200,65 @@
             "type": "boolean"
           }
         }
+      },
+      "TaskHistoryEntry": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer"
+          },
+          "actor_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "added",
+              "removed",
+              "edited",
+              "assign",
+              "submit",
+              "review"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "before": {
+            "type": "object",
+            "nullable": true,
+            "description": "Previous task snapshot"
+          },
+          "after": {
+            "type": "object",
+            "nullable": true,
+            "description": "Recorded task snapshot"
+          },
+          "actor_kind": {
+            "type": "string",
+            "enum": [
+              "employee",
+              "system",
+              "talent",
+              "lms"
+            ]
+          }
+        },
+        "required": [
+          "revision",
+          "actor_id",
+          "occurred_at",
+          "action",
+          "reason",
+          "before",
+          "after",
+          "actor_kind"
+        ]
       }
     }
   }
