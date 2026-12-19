@@ -1,6 +1,6 @@
 # IDP Platform
 
-Корпоративная платформа развития сотрудников. Реализованы локальная учётная запись, кадровые интеграции и профиль развития Talent с оценками и карьерными маршрутами, программы развития, индивидуальные планы, адаптация, напоминания и уведомления. Требования находятся в docs/ARCHITECTURE.md и docs/FUNCTIONALITY.md, проверки и ограничения — в docs/implementation-status.md.
+Корпоративная платформа развития сотрудников. Пять Go-сервисов (Employee, Talent, Development Plan, Notification и Analytics) работают через API Gateway. Рабочая SPA на React, TypeScript, Ant Design и TanStack Query предоставляет кабинеты сотрудника, руководителя и HR. Доступны профиль развития и оценки, программы развития и ИПР, адаптация, тесты и внешнее обучение, уведомления, кадровый резерв, аналитика и отчёты. LOCAL работает автономно. HRIS, OIDC и LMS подключаются независимо. [Требования](docs/FUNCTIONALITY.md) · [Архитектура](docs/ARCHITECTURE.md) · [Статус и проверки](docs/implementation-status.md)
 
 ## Запуск
 
@@ -37,14 +37,14 @@ Gateway ограничивает публичный REST API и установк
 
 Письма идут через transactional outbox, закрытый Kafka-топик и устойчивые delivery_jobs. Повторы Kafka не создают второго задания доставки. SMTP использует Mailpit, сбои повторяются с ограниченным backoff. Payload служебной ссылки очищается после передачи в Kafka, истёкшие payload очищаются отдельно, тело задания — после доставки или истечения. Kafka auth-mail имеет retention 24 часа. При увеличении TTL ссылок необходимо согласовать retention. Kafka выдаёт право публикации в служебный топик Employee, а право чтения — Notification. Talent использует отдельную учётную запись с доступом к кадровому и собственному топикам.
 
-Каждый сервис имеет отдельную БД и пароль приложения, отличающийся от административного. Kafka, PostgreSQL и MinIO не публикуют порты хоста. Приватные buckets подготовлены для следующих этапов. Локальная Kafka использует SASL/PLAIN и ACL во внутренней сети. TLS и производственная топология относятся к корпоративному развёртыванию.
+Каждый сервис имеет отдельную БД и пароль приложения, отличающийся от административного. Kafka, PostgreSQL и MinIO не публикуют порты хоста. Приватные buckets хранят файлы Employee и Development Plan, а также отчёты Analytics. Локальная Kafka использует SASL/PLAIN и ACL во внутренней сети. TLS и производственная топология относятся к корпоративному развёртыванию.
 
 Сроки настраиваются через ACCESS_TTL, REFRESH_TTL, SESSION_TTL, ACTIVATION_TTL и RESET_TTL. По умолчанию — 15 минут, 7 дней, 30 дней, 24 часа и 30 минут. Для ротации ключа Employee сохраните прежний открытый ключ в .secrets/employee-previous.pub, обновите пару employee.pem/employee.pub, задайте разные LOCAL_KEY_ID и PREVIOUS_KEY_ID и перезапустите Employee. JWKS публикует оба ключа. Прежний ключ сохраняют до истечения ранее выданных access-токенов.
 
 ## Проверки
 
 ```sh
-for service in services/*; do
+for service in platform/kafkaconsumer services/*; do
   (cd "$service" && go test -race ./... && go vet ./... && go build ./...) || exit 1
 done
 npm --prefix frontend ci
@@ -52,10 +52,9 @@ npm --prefix frontend run typecheck
 npm --prefix frontend run build
 npm --prefix frontend test
 npm --prefix frontend run lint
-BOOTSTRAP_ENV_FILE=.env.bootstrap python3 tests/bootstrap.py
 ```
 
-tests/bootstrap.py проверяет роли через аутентифицированный TCP, запрет административного доступа паролем приложения, повтор миграций, восстановление дампа в отдельную restore_check и отказ readiness при остановке Employee DB. Удаляется только созданная тестовая БД. tests/employee.py и tests/resilience.py предназначены для локального тестового стенда, создают тестовые записи, временно останавливают зависимости и возвращают их в работу.
+На отдельном тестовом стеке запустите `BOOTSTRAP_ENV_FILE=.env.bootstrap python3 tests/bootstrap.py`. Сценарий проверяет роли через аутентифицированный TCP, запрет административного доступа паролем приложения, повтор миграций, восстановление дампа в отдельную restore_check и отказ readiness при остановке Employee DB. Удаляется только созданная тестовая БД. tests/employee.py и tests/resilience.py предназначены для локального тестового стенда, создают тестовые записи, временно останавливают зависимости и возвращают их в работу.
 
 Для автоматизированной тестовой установки с hr@example.test после bootstrap выполните tests/activate_installation.py. Он активирует тестовый HR через Mailpit и сохраняет случайный пароль в /tmp/idp-test-credentials.json с правами 0600. Затем:
 
@@ -78,7 +77,7 @@ docker compose --env-file .env.bootstrap -f docker-compose.yml logs --tail=50
 docker compose --env-file .env.bootstrap -f docker-compose.yml down
 ```
 
-down сохраняет именованные тома. Основная конфигурация — docker-compose.yml. Имя проекта idp-bootstrap сохранено для использования существующих томов. Устаревшие конфигурации развёртывания монолита и связанные эксплуатационные скрипты удалены. Исходники backend и прежние страницы frontend остаются материалом для переноса следующих функций.
+`down` сохраняет именованные тома проекта `idp-bootstrap`. Рабочий фронтенд собирается из `frontend/src`, корень SPA находится в `frontend/src/app`. Рабочие Go-модули перечислены в `go.work`. Исходники, старые миграции и тест монолита доступны по историческим ссылкам в [оценке исходного прототипа](docs/development-plan.md).
 
 ## Кадровые интеграции
 
