@@ -197,3 +197,5 @@ body { margin: 0; }
   .directory-mobile-meta { display: block !important; }
   .directory-table .person-cell > .ant-avatar { display: none; }
 }
+
+.section-loading { min-height: 120px; }

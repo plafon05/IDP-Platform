@@ -2,7 +2,7 @@ import { formatInstantDate, useOrganizationTimeZone } from '../shared/ui/dateTim
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Card, Checkbox, Form, Input, InputNumber, Modal, Select, Space, Table } from 'antd';
-import type { Department, Position } from '../stage2/organizationTypes';
+import type { Department, Position } from '../app/organizationTypes';
 import type { Request } from '../talent/api';
 
 type Template = { id: string; position_id: string; department_id?: string; version: number; active: boolean; content: {title:string;stages:unknown[]} };

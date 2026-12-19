@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Card, Descriptions, Form, Progress, Select, Space, Spin, Statistic, Table, Typography } from 'antd';
 import { Link } from 'react-router-dom';
-import { StatusTag } from '../stage2/workspace';
+import { StatusTag } from '../app/workspace';
 import type { Request } from '../talent/api';
 
 type Filter = { department_id?: string; position_id?: string; from?: string; to?: string; employee_id?: string };

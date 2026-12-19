@@ -1,32 +1,37 @@
-import type { AxiosRequestConfig, AxiosResponse } from 'axios';
 import { afterEach, expect, it, vi } from 'vitest';
-import { api, setAccessToken } from './client';
-
-const response = (config: AxiosRequestConfig, data: unknown): AxiosResponse => ({
-  config: config as AxiosResponse['config'], data, status: 200, statusText: 'OK', headers: {},
-});
+import { api, setAccessToken, setAuthMode } from './client';
 
 afterEach(() => {
   setAccessToken(null);
-  api.defaults.adapter = undefined;
+  setAuthMode('LOCAL');
+  vi.unstubAllGlobals();
 });
 
-it('refreshes a session once and retries a failed protected request', async () => {
-  let protectedAttempts = 0;
-  const adapter = vi.fn(async (config: AxiosRequestConfig) => {
-    if (config.url === '/api/v1/auth/refresh') {
-      return response(config, { access_token: 'fresh-token' });
+it('shares one refresh between concurrent protected requests and retries them', async () => {
+  setAccessToken('expired-token');
+  const fetchRequest = vi.fn(async (url: string, request: RequestInit) => {
+    if (url === '/api/v1/auth/refresh') {
+      return Response.json({ access_token: 'fresh-token' });
     }
-    protectedAttempts++;
-    if (protectedAttempts === 1) {
-      return Promise.reject({ config, response: { status: 401 } });
-    }
-    return response(config, { ok: true });
+    const token = new Headers(request.headers).get('Authorization');
+    return token === 'Bearer fresh-token'
+      ? Response.json({ ok: true })
+      : Response.json({ code: 'UNAUTHORIZED' }, { status: 401 });
   });
-  api.defaults.adapter = adapter;
+  vi.stubGlobal('fetch', fetchRequest);
 
-  await expect(api.get('/api/v1/dashboard')).resolves.toMatchObject({ data: { ok: true } });
-  expect(adapter).toHaveBeenCalledTimes(3);
-  const retriedRequest = adapter.mock.calls.length > 2 ? adapter.mock.calls[2]?.[0] : undefined;
-  expect(retriedRequest?.headers?.Authorization).toBe('Bearer fresh-token');
+  await expect(Promise.all([api('/me'), api('/employees')])).resolves.toEqual([{ ok: true }, { ok: true }]);
+  expect(fetchRequest.mock.calls.map(([url]) => url)).toEqual([
+    '/api/v1/me', '/api/v1/employees', '/api/v1/auth/refresh', '/api/v1/me', '/api/v1/employees',
+  ]);
+});
+
+it('does not refresh on a rejected login or in corporate mode', async () => {
+  const fetchRequest = vi.fn(async () => Response.json({ code: 'UNAUTHORIZED' }, { status: 401 }));
+  vi.stubGlobal('fetch', fetchRequest);
+
+  await expect(api('/auth/login', {})).rejects.toThrow('сессия завершена');
+  setAuthMode('OIDC');
+  await expect(api('/me')).rejects.toThrow('сессия завершена');
+  expect(fetchRequest).toHaveBeenCalledTimes(2);
 });

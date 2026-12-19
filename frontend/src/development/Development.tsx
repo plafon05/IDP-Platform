@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { Alert, Button, Card, Checkbox, Form, Input, InputNumber, Modal, Progress, Radio, Result, Select, Space, Spin, Table, Typography, Upload } from 'antd';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { PageHeading, StatusTag } from '../stage2/workspace';
+import { PageHeading, StatusTag } from '../app/workspace';
 import type { Request, Catalog } from '../talent/api';
 import { TestAttemptDialog, type TestVersion } from '../talent/Testing';
 import { courseKey, coursePath, type Course, type Learning } from '../talent/learningApi';
