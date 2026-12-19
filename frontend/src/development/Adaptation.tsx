@@ -1,3 +1,4 @@
+import { formatInstantDate, useOrganizationTimeZone } from '../shared/ui/dateTime';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Card, Checkbox, Form, Input, InputNumber, Modal, Select, Space, Table } from 'antd';
@@ -11,6 +12,7 @@ const base = '/development/adaptation';
 
 export function AdaptationTemplates({request,openPlan}:{request:Request;openPlan:(id:string)=>void}) {
   const cache=useQueryClient();
+  const timeZone=useOrganizationTimeZone();
   const [form]=Form.useForm();
   const [editor,setEditor]=useState<Template|true>();
   const [history,setHistory]=useState<string>();
@@ -50,7 +52,7 @@ export function AdaptationTemplates({request,openPlan}:{request:Request;openPlan
     <Card title="Результаты назначения адаптации" extra={<Button onClick={()=>void hires.refetch()}>Обновить</Button>}>
       <Table<Hire> rowKey="hire_id" loading={hires.isPending} dataSource={hires.data} locale={{emptyText:'Приёмов нет'}} columns={[
         {title:'Сотрудник',render:(_,row)=>people.data?.items.find(p=>p.id===row.employee_id)?.full_name??row.employee_id},
-        {title:'Дата приёма',render:(_,row)=>new Date(row.hired_at).toLocaleDateString('ru-RU')},
+        {title:'Дата приёма',render:(_,row)=>formatInstantDate(row.hired_at,timeZone)},
         {title:'Должность',render:(_,row)=>positions.data?.find(p=>p.id===row.position_id)?.name??'Не указана'},
         {title:'Статус',render:(_,row)=>({assigned:'Назначен',inactive:'Приём не действует',no_template:'Шаблон не найден'} as Record<string,string>)[row.state]},
         {title:'Действия',render:(_,row)=>row.plan_id?<Button onClick={()=>openPlan(row.plan_id!)}>Открыть ПА</Button>:

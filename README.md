@@ -48,6 +48,7 @@ for service in services/*; do
   (cd "$service" && go test -race ./... && go vet ./... && go build ./...) || exit 1
 done
 npm --prefix frontend ci
+npm --prefix frontend run typecheck
 npm --prefix frontend run build
 npm --prefix frontend test
 npm --prefix frontend run lint
@@ -65,6 +66,8 @@ npm install --prefix /tmp/idp-browser-tests playwright@1.58.2
 /tmp/idp-browser-tests/node_modules/.bin/playwright install chromium
 NODE_PATH=/tmp/idp-browser-tests/node_modules node tests/browser.cjs
 ```
+
+В рабочей SPA разделы, карточки сотрудников и оценки, ПР, ИПР и задания открываются по прямым ссылкам. Для ссылок SPA при размещении используется fallback на `index.html` из конфигурации web. Сервер отдельно проверяет права на каждую запись. Формы показывают даты в формате ДД.ММ.ГГГГ. Временные метки показываются с минутами и зоной `ORGANIZATION_TIMEZONE`. Для истории ИПР и ПА используется зона, сохранённая в экземпляре плана.
 
 Обычный CI на чистом стеке проверяет сборку, race и vet, генерацию SQL, контракты, миграции, LOCAL, кадровые данные, ПР и ИПР, тестирование и LMS с HTTPS-фикстурой, адаптацию, уведомления, кадровый резерв, аналитику, приватные отчёты и Kafka-карантин. Браузерные проверки работают в отдельных профилях Chromium. Перед публикацией релизных образов выполняется тот же обязательный workflow.
 

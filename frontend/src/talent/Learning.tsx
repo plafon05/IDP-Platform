@@ -1,3 +1,4 @@
+import { useDateTime } from '../shared/ui/dateTime';
 import { Alert, Button, Card, Form, Input, Select, Space, Table, Typography } from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { TalentError } from './Catalog';
@@ -9,6 +10,7 @@ type Recommendations = {
   programs_available:boolean; lms_configured:boolean; lms_available:boolean;
 };
 export function LearningAdmin({ request }: {request: Request}) {
+  const date = useDateTime();
   const cache=useQueryClient();
   const learning=useQuery({queryKey:['learning'],queryFn:()=>request<Learning>(coursePath),refetchInterval:10000});
   const catalog=useQuery({queryKey:catalogKey,queryFn:()=>request<Catalog>(catalogPath)});
@@ -24,7 +26,7 @@ export function LearningAdmin({ request }: {request: Request}) {
       {learning.data && <p>{learning.data.connected?'Подключена':'Не подключена'}</p>}
       {learning.data?.configuration_error && <Alert type="error" message="Проверьте параметры HTTPS и авторизации LMS в конфигурации Talent"/>}
       {learning.data?.status.map(row=><Alert key={row.source_id+row.feed} type={row.last_error?'warning':'info'} message={row.source_id+' · '+(row.feed==='courses'?'Каталог':'Результаты')} description={[
-        row.last_success?'Последнее обновление '+new Date(row.last_success).toLocaleString('ru-RU'):'Успешных обновлений пока нет',row.last_error?'Ошибка синхронизации: '+row.last_error:'',
+        row.last_success?'Последнее обновление '+date(row.last_success):'Успешных обновлений пока нет',row.last_error?'Ошибка синхронизации: '+row.last_error:'',
       ].filter(Boolean).join(' · ')}/>)}
     </Card>
     {learning.data?.connected && <Card title="Сопоставление сотрудников">
@@ -69,6 +71,7 @@ export function DevelopmentRecommendations({ request, employee, catalog }: { req
 type LearningResult={source_id:string;course_id:string;result_id:string;title:string;url:string;completed:boolean;score:number|null;result_at:string};
 
 export function PersonLearning({request,employee}:{request:Request;employee:string}) {
+  const date = useDateTime();
   const result=useQuery({queryKey:['learning','person',employee],queryFn:()=>request<LearningResult[]>('/talent/people/'+employee+'/learning-results')});
   return <Card title="Результаты внешнего обучения">
     <TalentError error={result.error}/>
@@ -76,7 +79,7 @@ export function PersonLearning({request,employee}:{request:Request;employee:stri
       {title:'Курс',render:(_,row)=><a href={row.url} target="_blank" rel="noreferrer">{row.title}</a>},
       {title:'Состояние',render:(_,row)=>row.completed?'Завершён':'Не завершён'},
       {title:'Баллы',render:(_,row)=>row.score??'Нет данных'},
-      {title:'Дата',render:(_,row)=>new Date(row.result_at).toLocaleString('ru-RU')},
+      {title:'Дата',render:(_,row)=>date(row.result_at)},
     ]}/>
   </Card>;
 }

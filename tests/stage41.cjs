@@ -70,12 +70,13 @@ async function browserCheck(address, secret, departmentName, positionName, emplo
     await page.getByLabel('Электронная почта').fill(address);
     await page.getByLabel('Пароль', { exact: true }).fill(secret);
     await page.getByRole('button', { name: 'Войти', exact: true }).click();
-    await page.getByRole('button', { name: 'Кадровые должности', exact: true }).click();
+    await page.getByRole('link', { name: 'Кадровые должности', exact: true }).click();
     await page.getByText(positionName, { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Оргструктура', exact: true }).click();
+    await page.getByRole('link', { name: 'Оргструктура', exact: true }).click();
     await page.getByRole('cell', { name: departmentName, exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Сотрудники', exact: true }).click();
-    await page.getByRole('row').filter({ hasText: employee.email }).getByRole('button', { name: 'Профиль развития' }).click();
+    await page.getByRole('link', { name: 'Сотрудники', exact: true }).click();
+    await page.getByRole('row').filter({ hasText: employee.email }).getByRole('link', { name: 'Профиль развития' }).click();
+    await page.getByRole('tab', { name: 'Карьерные цели', exact: true }).click();
     await page.getByText('История карьерных целей', { exact: true }).waitFor();
     await page.getByRole('cell', { name: targetName, exact: true }).waitFor();
   } finally {

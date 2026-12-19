@@ -23,7 +23,7 @@ const { setTimeout: wait } = require('node:timers/promises');
     await page.getByLabel('Электронная почта',{exact:true}).fill(email);
     await page.getByLabel('Пароль',{exact:true}).fill(password);
     await authSubmit('/auth/login', 'Войти', 200);
-    await page.getByRole('button',{name:'Мой профиль',exact:true}).waitFor({timeout:15000});
+    await page.getByRole('link',{name:'Мой профиль',exact:true}).waitFor({timeout:15000});
   }
   async function authSubmit(path, button, expected) {
     for (let attempt=0;attempt<2;attempt++) {
@@ -47,14 +47,14 @@ const { setTimeout: wait } = require('node:timers/promises');
       data:{ name:position }, headers:{ Authorization:token, Origin:base },
     });
     assert.equal(created.status(),200);
-    await page.getByRole('button',{name:'Сотрудники',exact:true}).click();
+    await page.getByRole('link',{name:'Сотрудники',exact:true}).click();
     await page.getByRole('button',{name:'Создать сотрудника',exact:true}).click();
     await page.getByLabel('ФИО — Обязательное поле',{exact:true}).fill('Проверка браузера '+suffix);
     await page.getByLabel('Электронная почта — Обязательное поле',{exact:true}).fill(email);
     await page.getByRole('combobox',{name:'Должность',exact:true}).press('ArrowDown');
     await page.getByText(position,{exact:true}).click();
     await page.getByRole('button',{name:'Создать и отправить активацию',exact:true}).click();
-    const employee = page.getByRole('row').filter({has:page.getByRole('cell',{name:email,exact:true})});
+    const employee = page.getByRole('row').filter({hasText:email});
     await employee.getByRole('cell',{name:position,exact:true}).waitFor();
     await page.getByRole('button',{name:'Выйти',exact:true}).click();
     await page.getByRole('button',{name:'Войти',exact:true}).waitFor();
@@ -81,8 +81,8 @@ const { setTimeout: wait } = require('node:timers/promises');
     await page.getByRole('link',{name:'Перейти ко входу'}).click();
     await login(email,password);
     await page.getByText(email,{exact:true}).waitFor();
-    assert.equal(await page.getByRole('button',{name:'Сотрудники',exact:true}).count(),0);
-    assert.equal(await page.getByRole('button',{name:'Оргструктура',exact:true}).count(),0);
+    assert.equal(await page.getByRole('link',{name:'Сотрудники',exact:true}).count(),0);
+    assert.equal(await page.getByRole('link',{name:'Оргструктура',exact:true}).count(),0);
     const denial = await page.evaluate(async ({auth,id}) => {
       const response = await fetch('/api/v1/employees/'+id,{headers:{Authorization:auth}});
       const data=await response.json();

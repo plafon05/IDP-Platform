@@ -1,6 +1,10 @@
+import { CalendarDateInput } from '../shared/ui/CalendarDateInput';
+import { useDateTime } from '../shared/ui/dateTime';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Card, Descriptions, Form, Input, Select, Space, Table, Typography } from 'antd';
+import { Alert, Button, Card, Descriptions, Form, Progress, Select, Space, Spin, Statistic, Table, Typography } from 'antd';
+import { Link } from 'react-router-dom';
+import { StatusTag } from '../stage2/workspace';
 import type { Request } from '../talent/api';
 
 type Filter = { department_id?: string; position_id?: string; from?: string; to?: string; employee_id?: string };
@@ -17,7 +21,6 @@ type Overview = { as_of: string; updated_at: string | null; partial: boolean; em
   unknown_requirements: number; unknown_organization: number; reserve_memberships: number };
 type Job = { job_id: string; format: 'xlsx' | 'pdf'; state: string; created_at: string; updated_at: string | null; error_code: string | null };
 const root = '/analytics';
-const date = (value: string | null) => value ? new Date(value).toLocaleString('ru-RU') : 'Нет данных';
 const percent = (value: number | null) => value === null ? 'Не рассчитано' : value.toFixed(1) + ' %';
 const status: Record<string,string> = { draft:'Черновик',active:'Действует',completed:'Завершён',cancelled:'Отменён',
   queued:'В очереди',running:'Формируется',succeeded:'Готов',failed:'Ошибка' };
@@ -45,7 +48,8 @@ function PlanStats({ title, summary }: { title: string; summary: Summary }) {
   </Card>;
 }
 
-export function Analytics({ request, openPlan }: { request: Request; openPlan: (plan: string) => void }) {
+export function Analytics({ request }: { request: Request }) {
+  const date = useDateTime();
   const cache = useQueryClient();
   const [filter,setFilter] = useState<Filter>({});
   const [form] = Form.useForm<Filter>();
@@ -71,9 +75,9 @@ export function Analytics({ request, openPlan }: { request: Request; openPlan: (
   }});
   const data=query.data;
   const people=available.data?.employees||[];
-  const error=query.error||jobs.error||create.error||download.error;
+  const error=query.error||available.error||jobs.error||create.error||download.error;
   return <Space direction="vertical" size="middle" style={{width:'100%'}}>
-    <Card title="Аналитика" extra={<Button onClick={()=>void query.refetch()} loading={query.isFetching}>Обновить</Button>}>
+    <Card title="Область отчёта" extra={<Button onClick={()=>void query.refetch()} loading={query.isFetching}>Обновить</Button>}>
       {error&&<Alert type="error" message={error.message}/>}
       <Form<Filter> form={form} layout="vertical" onFinish={values=>setFilter(Object.fromEntries(Object.entries(values).filter(([,v])=>v)))}>
         <Space wrap align="end">
@@ -81,19 +85,26 @@ export function Analytics({ request, openPlan }: { request: Request; openPlan: (
             options={options(people,'department_id','department_name')}/></Form.Item>
           <Form.Item label="Должность" name="position_id"><Select allowClear showSearch optionFilterProp="label" style={{minWidth:180}}
             options={options(people,'position_id','position_name')}/></Form.Item>
-          <Form.Item label="Начало периода" name="from"><Input type="date"/></Form.Item>
-          <Form.Item label="Конец периода" name="to"><Input type="date"/></Form.Item>
+          <Form.Item label="Начало периода" name="from"><CalendarDateInput/></Form.Item>
+          <Form.Item label="Конец периода" name="to"><CalendarDateInput/></Form.Item>
           <Form.Item><Button htmlType="submit" type="primary">Применить</Button></Form.Item>
           <Form.Item><Button onClick={()=>{form.resetFields();setFilter({});}}>Сбросить</Button></Form.Item>
         </Space>
       </Form>
       {data&&<Space direction="vertical">
         {data.partial&&<Alert type="warning" message="Проекции обновляются. Данные могут быть неполными."/>}
-        <Typography.Text>Актуализация · {date(data.updated_at)}</Typography.Text>
+        <Typography.Text>Актуализация · {data.updated_at ? date(data.updated_at) : 'Нет данных'}</Typography.Text>
         <Typography.Text>Срез · {date(data.as_of)}</Typography.Text>
       </Space>}
     </Card>
+    {query.isPending && <Spin tip="Загрузка показателей"><div style={{minHeight:80}} /></Spin>}
     {data&&<>
+      <div className="metrics-grid">
+        <Card><Statistic title="ИПР в работе" value={data.development.plans.active ?? 0} /></Card>
+        <Card><Statistic title="Завершённые ИПР" value={data.development.plans.completed ?? 0} /></Card>
+        <Card><Statistic title="Просроченные задания ИПР" value={data.development.overdue_tasks} /></Card>
+        <Card><Statistic title="Взвешенное выполнение ИПР" value={percent(data.development.progress)} /></Card>
+      </div>
       <div style={{display:'flex',flexWrap:'wrap',gap:16}}>
         <PlanStats title="Индивидуальные планы развития" summary={data.development}/>
         <PlanStats title="Планы адаптации" summary={data.adaptation}/>
@@ -109,7 +120,9 @@ export function Analytics({ request, openPlan }: { request: Request; openPlan: (
       <Card title="Детализация по сотрудникам" extra={filter.employee_id&&<Button onClick={()=>setFilter({...filter,employee_id:undefined})}>Вся выборка</Button>}>
         <Table<Person> rowKey="employee_id" dataSource={data.employees} locale={{emptyText:'Сотрудников в выбранной области нет'}} columns={[
           {title:'Сотрудник',render:(_,p)=><Button type="link" onClick={()=>setFilter({...filter,employee_id:p.employee_id})}>{p.name}</Button>},
-          {title:'ИПР',render:(_,p)=>percent(p.development.progress)},{title:'Адаптация',render:(_,p)=>percent(p.adaptation.progress)},
+          {title:'ИПР',render:(_,p)=>p.development.progress === null ? percent(null) :
+            <div className="registry-progress"><Progress size="small" status="normal" percent={p.development.progress} format={() => percent(p.development.progress)} /></div>},
+          {title:'Адаптация',render:(_,p)=>percent(p.adaptation.progress)},
           {title:'Дефициты / без Final',render:(_,p)=>p.requirements_known?p.gap+' / '+p.unassessed:'Недостаточно данных'},
           {title:'Включения в резерв',dataIndex:'reserve_memberships'},
         ]}/>
@@ -118,8 +131,8 @@ export function Analytics({ request, openPlan }: { request: Request; openPlan: (
             {taskStates[t.status]||t.status} · вес {t.weight} · срок {date(t.due_at)}
           </li>)}</ul>}}
           columns={[
-            {title:'План',render:(_,p)=><Button type="link" onClick={()=>openPlan(p.plan_id)}>{p.adaptation?'План адаптации':'ИПР'}</Button>},
-            {title:'Статус',render:(_,p)=>status[p.status]||p.status},{title:'Этапы',render:(_,p)=>p.stages.length},
+            {title:'План',render:(_,p)=><Link to={'/plans/'+p.plan_id} state={{from:'/analytics'}}>{p.adaptation?'План адаптации':'ИПР'}</Link>},
+            {title:'Статус',render:(_,p)=><StatusTag value={p.status}>{status[p.status]||p.status}</StatusTag>},{title:'Этапы',render:(_,p)=>p.stages.length},
           ]}/>}
       </Card>
       <Card title="История уровней, карьерных целей и резерва">

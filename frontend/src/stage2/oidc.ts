@@ -1,6 +1,7 @@
 import { InMemoryWebStorage, UserManager, WebStorageStateStore } from 'oidc-client-ts';
 
-export type AuthConfig = { mode: 'LOCAL' } | { mode: 'OIDC'; authority: string; client_id: string; scope: string };
+export type AuthConfig = { organization_time_zone?: string } &
+  ({ mode: 'LOCAL' } | { mode: 'OIDC'; authority: string; client_id: string; scope: string });
 
 let manager: UserManager | undefined;
 export function oidcClient(config: Extract<AuthConfig, { mode: 'OIDC' }>) {

@@ -1,9 +1,15 @@
+import { normalizeTimeZone, OrganizationTimeZone } from '../shared/ui/dateTime';
 import { Analytics } from '../analytics/Analytics';
 import { Reserve } from '../talent/Reserve';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useMutation } from '@tanstack/react-query';
-import { Alert, Button, Card, Checkbox, ConfigProvider, Form, Input, Layout, Select, Space, Spin, Table, Typography } from 'antd';
-import ruRU from 'antd/locale/ru_RU';
+import { Alert, Avatar, Button, Card, Checkbox, ConfigProvider, Form, Input, Modal, Result, Select, Space, Spin, Table, Typography } from 'antd';
+import { BrowserRouter, Link, matchPath, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Brand, PageHeading, StatusTag, WorkspaceShell } from './workspace';
+import { availableSections, sections } from './navigation';
+import { theme } from './theme';
+import './workspace.css';
+import ruRU from 'antd/es/locale/ru_RU';
 import { oidcClient, type AuthConfig } from './oidc';
 import { Integrations } from './Integrations';
 import { Departments, Positions } from './Organization';
@@ -12,7 +18,7 @@ import { PersonTests, TestLibrary } from '../talent/Testing';
 import { LearningAdmin, PersonLearning } from '../talent/Learning';
 import { TalentCatalog } from '../talent/Catalog';
 import { Development } from '../development/Development';
-import { NotificationInbox } from '../notifications/Inbox';
+import { useNotificationInbox } from '../notifications/Inbox';
 import { PersonTalent } from '../talent/Profile';
 import { catalogKey, catalogPath, type Catalog } from '../talent/api';
 
@@ -49,7 +55,7 @@ async function api<T>(path: string, body?: unknown, method = body === undefined 
       INVALID_POSITION_PROFILE: 'Выберите существующий профиль должности',
       PROJECTION_PENDING: 'Кадровые данные обновляются. Повторите через несколько секунд',
       INVALID_INPUT: 'Проверьте введённые данные',
-      UNAVAILABLE: 'Сервис временно недоступен',
+      UNAVAILABLE: 'Сервис временно недоступен', NOT_FOUND: 'Запись не найдена',
       INVALID_PASSWORD: 'Пароль должен содержать от 12 до 128 байт', VERSION_CONFLICT: 'Запись уже изменена. Обновите страницу',
     };
     throw new Error((messages[error.code as string] || 'Не удалось выполнить операцию') + ' · ' + String(error.correlation_id || ''));
@@ -79,37 +85,52 @@ if (challengeToken) history.replaceState(null, '', location.pathname);
 function Challenge({ purpose }: { purpose: 'activate' | 'reset' | 'confirm-email' }) {
   const token = challengeToken;
   const mutation = useMutation({ mutationFn: (values: { password?: string }) => api('/auth/' + purpose, { token, password: values.password || '' }) });
-  return <Card title={purpose === 'activate' ? 'Активация аккаунта' : purpose === 'reset' ? 'Новый пароль' : 'Подтверждение адреса'}>
-    {mutation.isSuccess ? <><Alert type="success" message="Данные сохранены. Войдите в аккаунт." /><a href="/">Перейти ко входу</a></> :
+  return <AuthFrame title={purpose === 'activate' ? 'Активация аккаунта' : purpose === 'reset' ? 'Новый пароль' : 'Подтверждение адреса'}>
+    {mutation.isSuccess ? <><Alert type="success" message="Данные сохранены. Войдите в аккаунт." /><Link to="/">Перейти ко входу</Link></> :
       <Form layout="vertical" onFinish={values => mutation.mutate(values as { password: string })}>
         {purpose !== 'confirm-email' && <Form.Item label="Пароль — от 12 до 128 символов" name="password" rules={[{ required: true, min: 12, max: 128, message: 'Введите пароль от 12 до 128 символов' }]}><Input.Password autoComplete="new-password" /></Form.Item>}
         <Failure error={mutation.error} /><Button htmlType="submit" type="primary" loading={mutation.isPending}>Подтвердить</Button>
       </Form>}
-  </Card>;
+  </AuthFrame>;
 }
+function AuthFrame({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+  return <main className="auth-screen"><div className="auth-layout">
+    <div className="auth-intro"><Brand /><div>
+      <h2>Развитие команды в одном месте</h2>
+      <p>Планы развития, компетенции и результаты обучения сотрудников.</p>
+    </div></div>
+    <div className="auth-body"><h1>{title}</h1>{description && <p>{description}</p>}{children}</div>
+  </div></main>;
+}
+
 function Login({ onLogin }: { onLogin: () => void }) {
-  const [forgot, setForgot] = useState(false);
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const forgot = pathname === '/forgot-password';
   const mutation = useMutation({ mutationFn: async (values: { email: string; password: string }) => {
     if (forgot) { await api('/auth/forgot-password', { email: values.email }); return; }
     const result = await api<{ access_token: string }>('/auth/login', values); accessToken = result.access_token; onLogin();
   } });
-  return <Card title={forgot ? 'Восстановление пароля' : 'Вход в IDP Platform'} style={{ maxWidth: 460, margin: '80px auto' }}>
-    <Form layout="vertical" onFinish={values => mutation.mutate(values as { email: string; password: string })}>
+  return <AuthFrame title={forgot ? 'Восстановление пароля' : 'Вход в аккаунт'}
+    description={forgot ? 'Укажите адрес, связанный с вашей учётной записью.' : 'Войдите с рабочей почтой и паролем.'}>
+    <Form key={pathname} layout="vertical" onFinish={values => mutation.mutate(values as { email: string; password: string })}>
       <Form.Item name="email" label="Электронная почта" rules={[...fieldRules, { type: 'email', message: 'Введите корректный адрес' }]}><Input autoComplete="username" /></Form.Item>
       {!forgot && <Form.Item name="password" label="Пароль" rules={fieldRules}><Input.Password autoComplete="current-password" /></Form.Item>}
       <Failure error={mutation.error} />
       {forgot && mutation.isSuccess && <Alert type="info" message="Если подтверждённый аккаунт существует, письмо отправлено." />}
-      <Space><Button type="primary" htmlType="submit" loading={mutation.isPending}>{forgot ? 'Отправить ссылку' : 'Войти'}</Button>
-        <Button onClick={() => { setForgot(!forgot); mutation.reset(); }}>{forgot ? 'Вернуться ко входу' : 'Забыли пароль?'}</Button></Space>
+      <div className="auth-actions"><Button type="primary" htmlType="submit" loading={mutation.isPending}>{forgot ? 'Отправить ссылку' : 'Войти'}</Button>
+        <Button type="link" onClick={() => { mutation.reset(); navigate(forgot ? '/' : '/forgot-password'); }}>{forgot ? 'Вернуться ко входу' : 'Забыли пароль?'}</Button></div>
     </Form>
-  </Card>;
+  </AuthFrame>;
 }
 function Profile({ user, onLogout, corporate }: { user: Identity; onLogout: () => void; corporate: boolean }) {
   const password = useMutation({ mutationFn: (values: unknown) => api('/me/password', values), onSuccess: onLogout });
   const email = useMutation({ mutationFn: (values: unknown) => api('/me/email', values) });
-  return <Space direction="vertical" style={{ width: '100%' }}>
-    <Card title="Мой профиль"><Typography.Paragraph>{user.full_name}</Typography.Paragraph><Typography.Paragraph>{user.email}</Typography.Paragraph></Card>
-    {!corporate && <><Card title="Сменить пароль"><Form layout="vertical" onFinish={v => password.mutate(v)}>
+  return <div className="stack">
+    <Card title="Учётная запись"><div className="person-cell"><Avatar size={48}>{user.full_name.split(/\s+/).slice(0, 2).map(part => part[0]).join('')}</Avatar>
+      <div><strong>{user.full_name}</strong><small>{user.email}</small></div>
+    </div></Card>
+    {!corporate && <div className="form-grid"><Card title="Сменить пароль"><Form layout="vertical" onFinish={v => password.mutate(v)}>
       <Form.Item name="current_password" label="Текущий пароль" rules={fieldRules}><Input.Password autoComplete="current-password" /></Form.Item>
       <Form.Item name="password" label="Новый пароль" rules={[{ required: true, min: 12 }]}><Input.Password autoComplete="new-password" /></Form.Item>
       <Failure error={password.error} /><Button htmlType="submit" loading={password.isPending}>Сохранить и завершить сессии</Button>
@@ -119,21 +140,25 @@ function Profile({ user, onLogout, corporate }: { user: Identity; onLogout: () =
       <Form.Item name="password" label="Текущий пароль" rules={fieldRules}><Input.Password autoComplete="current-password" /></Form.Item>
       <Failure error={email.error} />{email.isSuccess && <Alert type="success" message="На новый адрес отправлена ссылка подтверждения. До подтверждения действует прежний адрес." />}
       <Button htmlType="submit" loading={email.isPending}>Подтвердить новый адрес</Button>
-    </Form></Card></>}
-  </Space>;
+    </Form></Card></div>}
+  </div>;
 }
-function Directory({ user, corporate, openTalent, mode }: {
-  user: Identity; corporate: boolean; openTalent: (employee: Employee) => void; mode: 'employees' | 'team' | 'assessment';
+function Directory({ user, corporate, personPath, mode }: {
+  user: Identity; corporate: boolean; personPath: string; mode: 'employees' | 'team' | 'assessment';
 }) {
   const [form] = Form.useForm<EmployeeInput>();
   const [editing, setEditing] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [loadError, setLoadError] = useState<unknown>(null);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
+  const [params, setParams] = useSearchParams();
+  const requestedPage = Number(params.get('page'));
+  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+  const requestedSize = Number(params.get('size'));
+  const pageSize = [20,50,100].includes(requestedSize) ? requestedSize : 50;
+  const search = params.get('q') || '';
   const [managerSearch, setManagerSearch] = useState('');
-  const employees = useQuery({ queryKey: ['employees', mode, page, pageSize], queryFn: () => api<{ items: Employee[]; total: number }>('/employees?scope='+(mode==='employees'?'':'team')+'&limit='+pageSize+'&offset='+((page-1)*pageSize)) });
-  const managers = useQuery({ queryKey: ['managerOptions', managerSearch], queryFn: () => api<{items: Employee[]}>('/employees?limit=100&q='+encodeURIComponent(managerSearch)) });
+  const employees = useQuery({ queryKey: ['employees', mode, page, pageSize, search], queryFn: () => api<{ items: Employee[]; total: number }>('/employees?scope='+(mode==='employees'?'':'team')+'&limit='+pageSize+'&offset='+((page-1)*pageSize)+'&q='+encodeURIComponent(search)) });
+  const managers = useQuery({ queryKey: ['managerOptions', managerSearch], queryFn: () => api<{items: Employee[]}>('/employees?limit=100&q='+encodeURIComponent(managerSearch)), enabled: open });
   const departments = useQuery({ queryKey: ['departments'], queryFn: () => api<Department[]>('/departments') });
   const save = useMutation({ mutationFn: (values: EmployeeInput) => api('/employees' + (editing ? '/' + editing : ''), values, editing ? 'PUT' : 'POST'),
     onSuccess: async () => { setOpen(false); form.resetFields(); await client.invalidateQueries({ queryKey: ['employees'] }); } });
@@ -146,12 +171,16 @@ function Directory({ user, corporate, openTalent, mode }: {
       setEditing(id); form.setFieldsValue(result.profile); save.reset(); setOpen(true); setLoadError(null);
     } catch (error) { setLoadError(error); }
   }
-  return <Card title={mode==='assessment'?'Оценка сотрудников':hr?'Сотрудники':'Команда'}>
+  return <Card title={mode==='assessment'?'Сотрудники для оценки':hr?'Кадровый справочник':'Сотрудники команды'}
+      extra={hr && <Button type="primary" onClick={() => { setEditing(null); form.resetFields(); save.reset(); setOpen(true); }}>Создать сотрудника</Button>}>
+    <div className="toolbar"><Input.Search className="directory-search" aria-label="Поиск сотрудника"
+      placeholder="Имя или электронная почта" maxLength={100} key={search} defaultValue={search} allowClear
+      onSearch={value => setParams({...(value.trim() ? {q:value.trim()} : {}), ...(pageSize !== 50 ? {size:String(pageSize)} : {})})} /></div>
     <Failure error={employees.error || departments.error || loadError} />
-    {hr && <Button type="primary" onClick={() => { setEditing(null); form.resetFields(); save.reset(); setOpen(!open); }}>Создать сотрудника</Button>}
-    {open && <Form form={form} layout="vertical" initialValues={{ roles: ['employee'], active: true, position_id: '' }} onFinish={v => save.mutate(v)}>
-      <Form.Item name="full_name" label="ФИО — Обязательное поле" rules={fieldRules}><Input /></Form.Item>
-      <Form.Item name="email" label="Электронная почта — Обязательное поле" rules={[{ required: true, type: 'email' }]}><Input disabled={!!editing} /></Form.Item>
+    <Modal open={open} title={editing ? 'Карточка сотрудника' : 'Новый сотрудник'} width={690} footer={null} onCancel={() => setOpen(false)} forceRender>
+    <Form form={form} layout="vertical" initialValues={{ roles: ['employee'], active: true, position_id: '' }} onFinish={v => save.mutate(v)}>
+      <div className="form-grid"><Form.Item name="full_name" label="ФИО — Обязательное поле" rules={fieldRules}><Input /></Form.Item>
+      <Form.Item name="email" label="Электронная почта — Обязательное поле" rules={[{ required: true, type: 'email' }]}><Input disabled={!!editing} /></Form.Item></div>
       <Form.Item name="position_id" label="Должность" getValueFromEvent={(value?: string) => value ?? ''}>
         <Select allowClear showSearch optionFilterProp="label" loading={positions.isFetching} disabled={positions.isError}
           onChange={() => form.setFieldValue('position_profile_id', '')}
@@ -171,12 +200,19 @@ function Directory({ user, corporate, openTalent, mode }: {
       <Form.Item name="revision" hidden><Input /></Form.Item>
       <Failure error={save.error} />
       <Space><Button type="primary" htmlType="submit" loading={save.isPending}>{editing ? 'Сохранить изменения' : corporate ? 'Создать сотрудника' : 'Создать и отправить активацию'}</Button><Button onClick={() => setOpen(false)}>Отмена</Button></Space>
-    </Form>}
-    <Table<Employee> rowKey="id" loading={employees.isPending} dataSource={employees.data?.items} pagination={{ current: page, pageSize, total: employees.data?.total, pageSizeOptions: [20, 50, 100], showSizeChanger: true, onChange: (nextPage, size) => { setPage(nextPage); setPageSize(size); } }} locale={{ emptyText: 'Сотрудников нет' }} columns={[
-      { title: 'ФИО', dataIndex: 'full_name', render: (name: string, row: Employee) => hr && user.hr_department_id === null ? <Space direction="vertical" size={0}>{name}<Typography.Text copyable type="secondary">{row.id}</Typography.Text></Space> : name }, { title: 'Почта', dataIndex: 'email' }, { title: 'Должность', dataIndex: 'position' },
-      { title: 'Статус', render: (_, row) => row.active ? 'Активен' : 'Заблокирован' },
+    </Form></Modal>
+    <Table<Employee> rowKey="id" loading={employees.isPending} dataSource={employees.data?.items} className="directory-table" pagination={{ current: page, pageSize, total: employees.data?.total, pageSizeOptions: [20, 50, 100], showSizeChanger: true, onChange: (nextPage, size) => setParams({ ...(search ? {q:search} : {}), page:String(nextPage), size:String(size) }) }} locale={{ emptyText: 'Сотрудников нет' }} columns={[
+      { title: 'Сотрудник', render: (_, row) => <div className="person-cell">
+        <Avatar>{row.full_name.split(/\s+/).slice(0, 2).map(part => part[0]).join('')}</Avatar>
+        <div><strong>{row.full_name}</strong><small>{row.email}</small>
+          <small className="directory-mobile-meta">{[row.position, row.active ? 'Активен' : 'Заблокирован'].filter(Boolean).join(' · ')}</small>
+          {hr && user.hr_department_id === null && <Typography.Text copyable={{text:row.id,tooltips:['Скопировать ID сотрудника','ID скопирован']}} type="secondary">ID сотрудника</Typography.Text>}
+        </div>
+      </div> },
+      { title: 'Должность', dataIndex: 'position', responsive: ['sm'] },
+      { title: 'Статус', responsive: ['sm'], render: (_, row) => <StatusTag value={row.active ? 'completed' : 'blocked'}>{row.active ? 'Активен' : 'Заблокирован'}</StatusTag> },
       { title: 'Действия', render: (_, row) => <Space wrap>
-        <Button onClick={() => openTalent(row)}>Профиль развития</Button>
+        <Link to={personPath + '/' + row.id} state={{from:personPath + (params.size ? '?' + params : '')}}>{mode === 'assessment' ? 'Открыть оценку' : 'Профиль развития'}</Link>
         {hr && <Button onClick={() => void edit(row.id)}>Изменить</Button>}
       </Space> },
     ]} />
@@ -187,21 +223,29 @@ if (callbackURL) history.replaceState(null, '', '/');
 let callbackRequest: Promise<void> | undefined;
 
 function CorporateLogin({ config, error }: { config: Extract<AuthConfig, { mode: 'OIDC' }>; error: unknown }) {
-  const login = useMutation({ mutationFn: () => oidcClient(config).signinRedirect({ nonce: crypto.randomUUID() }) });
-  return <Card title="Вход в IDP Platform" style={{ maxWidth: 460, margin: '80px auto' }}>
+  const { pathname, search } = useLocation();
+  const login = useMutation({ mutationFn: () => oidcClient(config).signinRedirect({
+    nonce: crypto.randomUUID(), state: { returnTo: pathname + search },
+  }) });
+  return <AuthFrame title="Корпоративный вход" description="Для входа используйте учётную запись организации.">
     {Boolean(login.error || error) && <Alert type="error" showIcon message="Корпоративный вход не выполнен. Проверьте доступ или повторите вход." />}
-    <Button type="primary" loading={login.isPending} onClick={() => login.mutate()}>Войти через корпоративный IAM</Button>
-  </Card>;
+    <Button type="primary" block loading={login.isPending} onClick={() => login.mutate()}>Войти через корпоративный IAM</Button>
+  </AuthFrame>;
 }
 
 function Workspace({ config }: { config: AuthConfig }) {
-  const [page, setPage] = useState('profile');
-  const [noticePlan,setNoticePlan]=useState<string>();
-  const [talentEmployee, setTalentEmployee] = useState<{ id: string; name: string }>();
+  const navigate = useNavigate();
   const session = useQuery({ queryKey: ['session'], queryFn: async () => {
     if (config.mode === 'OIDC') {
       if (callbackURL) {
-        callbackRequest ??= oidcClient(config).signinRedirectCallback(callbackURL).then(user => { accessToken = user.access_token; });
+        callbackRequest ??= oidcClient(config).signinRedirectCallback(callbackURL).then(user => {
+          accessToken = user.access_token;
+          const state = user.state as { returnTo?: unknown } | undefined;
+          const target = state?.returnTo;
+          if (typeof target === 'string' && target.startsWith('/') && !target.startsWith('//') && !target.includes('\\')) {
+            void navigate(target, { replace: true });
+          }
+        });
         await callbackRequest;
       }
       return accessToken ? api<Identity>('/me') : null;
@@ -211,72 +255,111 @@ function Workspace({ config }: { config: AuthConfig }) {
   } });
   const logout = async () => {
     if (config.mode === 'OIDC') await oidcClient(config).removeUser();
-    else await api('/auth/logout', {}).catch(() => undefined); accessToken = null; client.clear(); location.assign('/'); };
+    else await api('/auth/logout', {}).catch(() => undefined);
+    accessToken = null;
+    client.clear();
+    location.assign('/');
+  };
   if (session.isPending) return <Spin fullscreen tip="Загрузка профиля" />;
   if (!session.data && config.mode === 'OIDC') return <CorporateLogin config={config} error={session.error} />;
   if (!session.data) return <Login onLogin={() => void client.invalidateQueries({ queryKey: ['session'] })} />;
-  const user = session.data;
+  return <SignedIn user={session.data} corporate={config.mode === 'OIDC'} logout={() => void logout()} />;
+}
+
+function PersonRoute({ employee, name }: { employee: string; name?: string }) {
+  const person = useQuery({
+    queryKey: ['employee', employee],
+    queryFn: () => api<{ profile: Employee }>('/employees/' + employee),
+    enabled: !name,
+  });
+  return <PersonTalent request={api} employee={employee} name={name || person.data?.profile.full_name} />;
+}
+
+function SignedIn({ user, corporate, logout }: { user: Identity; corporate: boolean; logout: () => void }) {
+  const { pathname, state } = useLocation();
   const hr = user.roles.includes('hr_admin');
   const manager = user.roles.includes('manager');
-  const integrations = hr && user.hr_department_id === null;
-  function openPlan(id: string) {setNoticePlan(id);setPage('notice-plan');}
-  return <Layout style={{ minHeight: '100vh' }}><Layout.Header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#fff' }}>
-    <Typography.Title level={4} style={{ margin: 0 }}>IDP Platform</Typography.Title><Space><span>{user.full_name}</span><NotificationInbox employee={user.employee_id} admin={integrations} request={api} openStream={openNotificationStream} openPlan={id=>{setNoticePlan(id);setPage("notice-plan");}}/><Button onClick={() => void logout()}>Выйти</Button></Space>
-  </Layout.Header><Layout.Content style={{ maxWidth: 1100, width: '100%', margin: '24px auto', padding: 16 }}>
-    <Space wrap style={{ marginBottom: 20 }}><Button onClick={() => setPage('profile')}>Мой профиль</Button>
-      <Button onClick={() => setPage("development")}>Мой ИПР</Button>
-      {manager && <><Button onClick={()=>setPage('team-plans')}>ИПР команды</Button>
-        <Button onClick={()=>setPage('programs')}>Планы развития</Button>
-        <Button onClick={()=>setPage('assessment')}>Оценка</Button></>}
-      <Button onClick={()=>setPage("adaptation")}>Адаптация</Button>
-      {(integrations || user.roles.includes("manager")) && <Button onClick={() => setPage("tests")}>Библиотека тестов</Button>}
-      <Button onClick={()=>setPage('person-learning')}>Обучение</Button>
-      {integrations && <Button onClick={() => setPage("learning")}>Настройки LMS</Button>}
-      <Button onClick={() => { setTalentEmployee({ id: user.employee_id, name: user.full_name }); setPage('talent'); }}>{hr?'Мои компетенции':'Компетенции'}</Button>
-      {hr && <><Button onClick={() => setPage('talentCatalog')}>Компетенции</Button>
-        <Button onClick={()=>setPage('career-catalog')}>Карьерные профили</Button></>}
-      {hr && <Button onClick={()=>setPage('employees')}>Сотрудники</Button>}
-      {manager && <Button onClick={()=>setPage('team')}>Команда</Button>}
-      {(hr || manager) && <Button onClick={()=>setPage('analytics')}>Аналитика</Button>}
-      {user.roles.includes('hr_admin') && <><Button onClick={() => setPage('departments')}>Оргструктура</Button><Button onClick={() => setPage('positions')}>Кадровые должности</Button></>}
-      {(user.roles.includes('manager') || user.roles.includes('hr_admin')) &&
-        <Button onClick={() => setPage('reserve')}>Кадровый резерв</Button>}
-      {integrations && <Button onClick={() => setPage('integrations')}>Интеграции</Button>}</Space>
-    {page === 'reserve' && (user.roles.includes('manager') || user.roles.includes('hr_admin')) && <Reserve request={api} canConfigure={integrations}/> }
-    {page === 'development' && <Development key="idp" request={api} user={user} planScope="self"/>}
-    {page === 'employee-plans' && hr && <Development key="employee-plans" request={api} user={user}/> }
-    {page === 'team-plans' && manager && <Development key="team-plans" request={api} user={user} planScope="team"/>}
-    {page === 'programs' && manager && <Development key="programs" request={api} user={user} initialTab="programs"/>}
-    {page === 'analytics' && (hr || manager) && <Analytics request={api} openPlan={openPlan}/>}
-    {page === 'person-learning' && <Space direction="vertical" style={{width:'100%'}}>
-      <PersonTests request={api} employee={user.employee_id} canSelf={user.roles.includes('employee')} canAssess={false}/>
-      <PersonLearning request={api} employee={user.employee_id}/>
-    </Space>}
-    {page === 'notice-plan' && noticePlan && <Development key={noticePlan} request={api} user={user} initialPlan={noticePlan}/>}
-    {page === 'adaptation' && <Development key="adaptation" request={api} user={user} initialTab={integrations?'adaptation-templates':'adaptation'}/>}
-    {page === 'tests' && (integrations || user.roles.includes('manager')) && <TestLibrary request={api} actor={user.employee_id} manager={user.roles.includes('manager')} admin={integrations} />}
-    {page === 'learning' && integrations && <LearningAdmin request={api} />}
-    {page === 'profile' && <Profile user={user} corporate={config.mode === 'OIDC'} onLogout={() => void logout()} />}
-    {(page==='employees'||page==='team'||page==='assessment') && <Directory key={page} mode={page} user={user} corporate={config.mode === 'OIDC'} openTalent={employee => {
-      setTalentEmployee({ id: employee.id, name: employee.full_name }); setPage('talent');
-    }} />}{page === 'departments' && <Departments request={api} canManage={integrations} />}{page === 'positions' && <Positions request={api} canManage={integrations} />}
-    {page === 'integrations' && integrations && <Integrations request={api} />}
-    {page === 'talentCatalog' && hr && <TalentCatalog key="competencies" request={api}/>}
-    {page === 'career-catalog' && hr && <TalentCatalog key="profiles" tab="profiles" request={api}/>}
-    {page === 'talent' && talentEmployee && <PersonTalent key={talentEmployee.id} request={api} employee={talentEmployee.id} name={talentEmployee.name} openPlan={id=>{setNoticePlan(id);setPage("notice-plan");}} />}
-  </Layout.Content></Layout>;
+  const globalHR = hr && user.hr_department_id === null;
+  const navigation = availableSections({ manager, hr, globalHR });
+  const currentSection = sections.find(section => matchPath(section.path, pathname));
+  const employeeRoute = ['/team', '/assessment', '/employees'].map(base => matchPath(base + '/:employeeId', pathname)).find(Boolean);
+  const programRoute = matchPath('/programs/:programId', pathname);
+  const taskRoute = matchPath('/plans/:planId/tasks/:taskId', pathname);
+  const planRoute = taskRoute || matchPath('/plans/:planId', pathname);
+  const from = (state as {from?:string} | null)?.from;
+  const developmentSection = planRoute && (navigation.find(item => item.section.path === from?.split('?')[0]) ||
+    navigation.find(item => item.section.id === 'development'));
+  const current = navigation.find(item => item.section === currentSection ||
+    employeeRoute?.pattern.path === item.section.path + '/:employeeId' ||
+    item.section.id === 'programs' && programRoute ||
+    item.section.id === 'notifications' && pathname === '/notifications/settings') || developmentSection || undefined;
+  const notifications = useNotificationInbox({
+    employee: user.employee_id, admin: globalHR, request: api, openStream: openNotificationStream,
+    tab: pathname === '/notifications/settings' ? 'settings' : 'inbox', visible: current?.section.id === 'notifications',
+  });
+
+  if (pathname === '/' || pathname === '/forgot-password') return <Navigate to="/profile" replace />;
+  let content: ReactNode;
+  if (!current) {
+    const forbidden = !!(currentSection || employeeRoute || programRoute);
+    content = <Result status={forbidden ? '403' : '404'} title={forbidden ? 'Нет доступа к разделу' : 'Страница не найдена'}
+      extra={<Link to="/profile">Вернуться в профиль</Link>} />;
+  } else if (planRoute) {
+    const { planId } = planRoute.params;
+    const taskId = taskRoute?.params.taskId;
+    content = <Development key={planId} request={api} user={user} initialPlan={planId} taskId={taskId} />;
+  } else if (employeeRoute?.params.employeeId) {
+    content = <><PageHeading area={current.area} title={current.section.id === 'assessment' ? 'Оценка компетенций' : 'Профиль развития сотрудника'}
+      action={<Link className="action-link" to={from || current.section.path}>К списку сотрудников</Link>} />
+      <PersonRoute key={employeeRoute.params.employeeId} employee={employeeRoute.params.employeeId} /></>;
+  } else {
+    const id = current.section.id;
+    const screens: Record<SectionId, ReactNode> = {
+      profile: <Profile user={user} corporate={corporate} onLogout={logout} />,
+      talent: <PersonRoute employee={user.employee_id} name={user.full_name} />,
+      reserve: <Reserve request={api} canConfigure={globalHR} />,
+      development: <Development request={api} user={user} planScope="self" />,
+      'team-plans': <Development request={api} user={user} planScope="team" />,
+      programs: <Development request={api} user={user} initialTab="programs" programId={programRoute?.params.programId} />,
+      adaptation: <Development request={api} user={user} initialTab="adaptation" />,
+      'adaptation-admin': <Development request={api} user={user} initialTab="adaptation-templates" />,
+      analytics: <Analytics request={api} />,
+      'person-learning': <div className="stack">
+        <PersonTests request={api} employee={user.employee_id} canSelf={user.roles.includes('employee')} canAssess={false} />
+        <PersonLearning request={api} employee={user.employee_id} />
+      </div>,
+      tests: <TestLibrary request={api} actor={user.employee_id} manager={manager} admin={globalHR} />,
+      learning: <LearningAdmin request={api} />,
+      employees: <Directory mode="employees" user={user} corporate={corporate} personPath="/employees" />,
+      team: <Directory mode="team" user={user} corporate={corporate} personPath="/team" />,
+      assessment: <Directory mode="assessment" user={user} corporate={corporate} personPath="/assessment" />,
+      departments: <Departments request={api} canManage={globalHR} />,
+      positions: <Positions request={api} canManage={globalHR} />,
+      integrations: <Integrations request={api} />,
+      talentCatalog: <TalentCatalog request={api} />,
+      'career-catalog': <TalentCatalog tab="profiles" request={api} />,
+      notifications: notifications.panel,
+    };
+    content = <><PageHeading title={current.title} area={current.area} description={current.section.description} />{screens[id]}</>;
+  }
+  return <WorkspaceShell name={user.full_name} navigation={navigation} current={current} notifications={notifications.badge} logout={logout}>
+    <div key={current?.section.id + (planRoute ? ':detail' : '')}>{content}</div>
+  </WorkspaceShell>;
 }
+
+type SectionId = typeof sections[number]['id'];
+
 function ConfiguredApp() {
   const config = useQuery({ queryKey: ['auth-config'], queryFn: async () => {
     const result = await api<AuthConfig>('/auth/config');
     authMode = result.mode;
     return result;
   } });
+  const path = useLocation().pathname.slice(1);
   if (config.isPending) return <Spin fullscreen tip="Загрузка настроек входа" />;
   if (config.error || !config.data) return <Failure error={config.error} />;
-  const path = location.pathname.slice(1);
-  return (config.data.mode === 'LOCAL' && (path === 'activate' || path === 'reset' || path === 'confirm-email') ? <main style={{ maxWidth: 520, margin: '80px auto', padding: 16 }}><Challenge purpose={path} /></main> : <Workspace config={config.data} />);
+  return (config.data.mode === 'LOCAL' && (path === 'activate' || path === 'reset' || path === 'confirm-email') ? <Challenge key={path} purpose={path} /> : <OrganizationTimeZone.Provider value={normalizeTimeZone(config.data.organization_time_zone)}><Workspace config={config.data} /></OrganizationTimeZone.Provider>);
 }
 export function App() {
-  return <ConfigProvider locale={ruRU}><QueryClientProvider client={client}><ConfiguredApp /></QueryClientProvider></ConfigProvider>;
+  return <ConfigProvider locale={ruRU} theme={theme}><QueryClientProvider client={client}><BrowserRouter><ConfiguredApp /></BrowserRouter></QueryClientProvider></ConfigProvider>;
 }

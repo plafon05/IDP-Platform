@@ -1,3 +1,4 @@
+import { useDateTime } from '../shared/ui/dateTime';
 import { positionLabel, type Position } from './organizationTypes';
 import { catalogKey, catalogPath, type Catalog } from '../talent/api';
 import { useState } from 'react';
@@ -53,9 +54,9 @@ const fieldLabels: Record<string, string> = {
   employment: 'Трудоустройство', email: 'Электронная почта',
 };
 const display = (value: unknown) => value == null ? '—' : typeof value === 'boolean' ? (value ? 'да' : 'нет') : String(value);
-const date = (value?: string | null) => value ? new Date(value).toLocaleString('ru-RU') : '—';
 
 export function Integrations({ request }: { request: Request }) {
+  const date = useDateTime();
   const client = useQueryClient();
   const [page, setPage] = useState(1);
   const [form] = Form.useForm();

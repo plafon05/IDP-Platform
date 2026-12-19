@@ -79,8 +79,8 @@ async function browserAssessment(manager, employee) {
     await context.addCookies([{ name: 'idp_refresh', value: manager.call.refresh, url: origin, httpOnly: true, sameSite: 'Lax' }]);
     const page = await context.newPage();
     await page.goto(origin);
-    await page.getByRole('button', { name: 'Команда', exact: true }).click();
-    await page.getByRole('row').filter({ hasText: employee.input.full_name }).getByRole('button', { name: 'Профиль развития' }).click();
+    await page.getByRole('link', { name: 'Команда', exact: true }).click();
+    await page.getByRole('row').filter({ hasText: employee.input.full_name }).getByRole('link', { name: 'Профиль развития' }).click();
     const row = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'Оценить', exact: true }) });
     await row.getByText('Не оценена', { exact: true }).waitFor();
     await row.getByText('Недостаточно данных', { exact: true }).waitFor();

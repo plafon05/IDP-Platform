@@ -1,6 +1,9 @@
+import { useDateTime } from '../shared/ui/dateTime';
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Badge, Button, Checkbox, Modal, Space, Table, Tabs } from 'antd';
+import { Alert, Badge, Button, Card, Checkbox, Space, Table, Tabs } from 'antd';
+import { Bell } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
 import type { Request } from '../talent/api';
 
 type Notice={id:number;category:string;kind:string;title:string;plan_id:string|null;created_at:string;read_at:string|null;mail_status:string|null};
@@ -26,9 +29,11 @@ async function consumeStream(response:Response,accept:(frame:string)=>void){
   }finally{stream.releaseLock();}
 }
 
-export function NotificationInbox({employee,admin,request,openStream,openPlan}:{employee:string;admin:boolean;request:Request;openStream:OpenStream;openPlan:(plan:string)=>void}){
-  const [visible,setVisible]=useState(false);
-  const [tab,setTab]=useState('inbox');
+export function useNotificationInbox({employee,admin,request,openStream,tab,visible}:{
+  employee:string;admin:boolean;request:Request;openStream:OpenStream;tab:string;visible:boolean;
+}){
+  const navigate=useNavigate();
+  const dateTime=useDateTime();
   const [connection,setConnection]=useState('connecting');
   const cache=useQueryClient();
   const inbox=useQuery({queryKey:['notifications',employee],queryFn:()=>request<Listing>('/notifications')});
@@ -77,19 +82,19 @@ export function NotificationInbox({employee,admin,request,openStream,openPlan}:{
     if(row.read_at===null) actions.mutate({path:'/notifications/'+row.id+'/read',method:'POST',body:{}});
   }
   const error=inbox.error||preferences.error||actions.error;
-  return <>
-    <Badge count={inbox.data?.unread??0}><Button onClick={()=>{setVisible(true);void inbox.refetch();}}>Уведомления</Button></Badge>
-    <Modal title="Уведомления" open={visible} footer={null} width={760} onCancel={()=>setVisible(false)}>
+  const badge=<Badge count={inbox.data?.unread??0}><Link className="header-icon" to="/notifications"
+    aria-label={`Уведомления · непрочитано ${inbox.data?.unread??0}`}><Bell size={18} aria-hidden="true" /></Link></Badge>;
+  const panel=<Card>
       {error && <Alert type="error" message={error.message}/>}
       {connection==='offline' && <Alert type="info" message="Соединение восстанавливается. Сохранённые уведомления доступны."/>}
-      <Tabs activeKey={tab} onChange={setTab} items={[
+      <Tabs activeKey={tab} onChange={key=>navigate(key==='settings'?'/notifications/settings':'/notifications')} items={[
         {key:'inbox',label:'Входящие',children:<Table<Notice> rowKey="id" size="small" loading={inbox.isPending}
           dataSource={inbox.data?.items} locale={{emptyText:'Уведомлений нет'}} columns={[
-            {title:'Уведомление',render:(_,row)=><Space direction="vertical" size={0}><span style={{fontWeight:row.read_at?400:600}}>{row.title}</span><span>{new Date(row.created_at).toLocaleString('ru-RU')}</span></Space>},
+            {title:'Уведомление',render:(_,row)=><Space direction="vertical" size={0}><span style={{fontWeight:row.read_at?400:600}}>{row.title}</span><span>{dateTime(row.created_at)}</span></Space>},
             {title:'Прочтение',render:(_,row)=>row.read_at?'Прочитано':'Новое'},
             {title:'Действия',render:(_,row)=><Space wrap>
               {!row.read_at && <Button onClick={()=>mark(row)}>Прочитано</Button>}
-              {row.plan_id && <Button onClick={()=>{mark(row);setVisible(false);openPlan(row.plan_id!);}}>Открыть план</Button>}
+              {row.plan_id && <Link to={'/plans/'+row.plan_id} state={{from:'/notifications'}} onClick={()=>mark(row)}>Открыть план</Link>}
               {admin && row.mail_status==='failed' && <Button onClick={()=>actions.mutate({path:'/notifications/'+row.id+'/retry-email',method:'POST',body:{}})}>Повторить письмо</Button>}
             </Space>},
           ]}/>},
@@ -101,6 +106,6 @@ export function NotificationInbox({employee,admin,request,openStream,openPlan}:{
             onChange={event=>actions.mutate({path:'/notifications/settings',method:'PUT',body:{...row,email:event.target.checked}})}/>},
         ]}/>},
       ]}/>
-    </Modal>
-  </>;
+  </Card>;
+  return { badge, panel };
 }

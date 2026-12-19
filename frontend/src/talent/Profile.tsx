@@ -1,7 +1,9 @@
+import { useDateTime } from '../shared/ui/dateTime';
 import type { CareerGoal } from './api';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Card, Form, Input, Modal, Select, Space, Spin, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Form, Input, Modal, Select, Space, Spin, Statistic, Table, Tabs, Tag, Typography } from 'antd';
+import { Link, useSearchParams } from 'react-router-dom';
 import { PersonTests } from './Testing';
 import { DevelopmentRecommendations, PersonLearning } from './Learning';
 import { TalentError } from './Catalog';
@@ -21,7 +23,7 @@ function GapCard({ report, title, catalog, profile, onAssess }: {
   const level = (row: Gap, value: number | null, empty: string) => {
     if (value === null) return <Typography.Text type="secondary">{empty}</Typography.Text>;
     const description = competencies.get(row.competency_id)?.levels.find(item => item.level === value)?.description;
-    return <span>{value}{description && <> · {description}</>}</span>;
+    return <span className="profile-level"><strong>{value}</strong>{description && <small>{description}</small>}</span>;
   };
   return <Card title={`${title} · ${report.name} · версия ${report.version}`}>
     <Table<Gap> rowKey="competency_id" size="small" dataSource={report.gap} scroll={{ x: 900 }}
@@ -46,6 +48,7 @@ function GapCard({ report, title, catalog, profile, onAssess }: {
 }
 
 function History({ request, path, catalog }: { request: Request; path: string; catalog: Catalog }) {
+  const date = useDateTime();
   const [cursors, setCursors] = useState<string[]>([]);
   const cursor = cursors[cursors.length - 1];
   const history = useQuery({
@@ -58,7 +61,7 @@ function History({ request, path, catalog }: { request: Request; path: string; c
     <TalentError error={history.error} />
     <Table<HistoryRecord> rowKey="id" size="small" loading={history.isPending} dataSource={history.data} pagination={false}
       scroll={{ x: 900 }} locale={{ emptyText: 'На этой странице оценок нет' }} columns={[
-        { title: 'Дата', render: (_, row) => new Date(row.created_at).toLocaleString('ru-RU') },
+        { title: 'Дата', render: (_, row) => date(row.created_at) },
         { title: 'Компетенция', render: (_, row) => labels.get(row.competency_id) || row.competency_id },
         { title: 'Решение', render: (_, row) => row.resolves_id && row.mode === 'final' ? 'Подтверждена' : modeLabels[row.mode] },
         { title: 'Уровень', dataIndex: 'level' },
@@ -76,7 +79,9 @@ function History({ request, path, catalog }: { request: Request; path: string; c
   </Card>;
 }
 
-export function PersonTalent({ request, employee, name, openPlan }: { request: Request; employee: string; name: string; openPlan?: (id: string) => void }) {
+export function PersonTalent({ request, employee, name }: { request: Request; employee: string; name?: string }) {
+  const date = useDateTime();
+  const [params, setParams] = useSearchParams();
   const [selection, setSelection] = useState<string>();
   const [editor, setEditor] = useState<AssessmentEditor | null>(null);
   const client = useQueryClient();
@@ -114,29 +119,33 @@ export function PersonTalent({ request, employee, name, openPlan }: { request: R
     saveAssessment.reset();
     setEditor({ report, gap, kind, requestId: crypto.randomUUID() });
   };
-  return <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-    <Card title={`Профиль развития · ${name}`} extra={<Button onClick={() => void profile.refetch()} loading={profile.isFetching}>Обновить</Button>}>
-      <Typography.Paragraph>Кадровая должность · {data.personnel.position || 'Не указана'}</Typography.Paragraph>
-      {data.personnel.department && <Typography.Paragraph>Подразделение · {data.personnel.department}</Typography.Paragraph>}
-      <Typography.Text type="secondary">Кадровые данные обновлены {new Date(data.personnel.synced_at).toLocaleString('ru-RU')}</Typography.Text>
+  const requestedTab = params.get('view');
+  const canUseLearning = data.can_self || data.can_assess;
+  const tabs = ['history', 'career', ...(canUseLearning ? ['learning'] : [])];
+  const activeTab = requestedTab && tabs.includes(requestedTab) ? requestedTab : 'matrix';
+  return <div className="stack">
+    <Card title={name || 'Профиль развития'} extra={<Button onClick={() => void profile.refetch()} loading={profile.isFetching}>Обновить</Button>}>
+      <div className="status-meta">
+        <span>{data.personnel.position || 'Должность не указана'}</span>
+        {data.personnel.department && <Tag>{data.personnel.department}</Tag>}
+      </div>
+      <Typography.Text type="secondary">Кадровые данные обновлены {date(data.personnel.synced_at)}</Typography.Text>
     </Card>
-    <Card title="ИПР и адаптация">
-      <Table<TalentProfile['development'][number]> rowKey="plan_id" dataSource={data.development}
-        locale={{ emptyText: 'Нет доступных сведений о планах' }} pagination={{pageSize: 5}}
-        columns={[
-          {title: 'План', render: (_, row) => <Button type="link" disabled={!openPlan} onClick={() => openPlan?.(row.plan_id)}>{row.adaptation ? 'План адаптации' : 'ИПР'}</Button>},
-          {title: 'Статус', render: (_, row) => ({active: 'Действует', completed: 'Завершён', cancelled: 'Отменён'})[row.status] ?? row.status},
-          {title: 'Прогресс', render: (_, row) => row.progress === null ? 'Не рассчитано' : row.progress.toFixed(1) + '%'},
-          {title: 'Актуализация', render: (_, row) => new Date(row.synced_at).toLocaleString('ru-RU')},
-        ]}/>
-    </Card>
-    {(data.can_self || data.can_assess) && <PersonTests request={request} employee={employee} canSelf={data.can_self} canAssess={data.can_assess}/>}
-    {(data.can_self || data.can_assess) && <PersonLearning request={request} employee={employee}/>}
-    {(data.can_self || data.can_assess) && <DevelopmentRecommendations request={request} employee={employee} catalog={catalog.data}/>}
-
+    {data.current && <div className="metrics-grid">
+      <Card><Statistic title="Компетенций в профиле" value={data.current.gap.length} /></Card>
+      <Card><Statistic title="С дефицитом уровня" value={data.current.gap.filter(gap => gap.status === 'deficit').length} /></Card>
+      <Card><Statistic title="Без окончательной оценки" value={data.current.gap.filter(gap => gap.final === null).length} /></Card>
+    </div>}
+    <Tabs activeKey={activeTab} onChange={key => setParams(key === 'matrix' ? {} : {view:key})} items={[
+      {key:'matrix',label:'Матрица компетенций',children:<div className="stack">
     {data.current ? <GapCard title="Текущий профиль" report={data.current} catalog={catalog.data} profile={data} onAssess={onAssess} />
       : <Alert type="info" showIcon message={data.personnel.mapping === 'unknown'
         ? 'Связанный кадровый профиль отсутствует в справочнике. Обратитесь к HR.' : 'Для текущей должности профиль ещё не назначен.'} />}
+    {data.target && <GapCard title="Целевой профиль" report={data.target} catalog={catalog.data} profile={data} onAssess={onAssess} />}
+
+      </div>},
+      {key:'history',label:'История оценок',children:<History key={path} path={path} request={request} catalog={catalog.data} />},
+      {key:'career',label:'Карьерные цели',children:<div className="stack">
     <Card title="Карьерная цель">
       {data.transitions.length > 0 ? <Space direction="vertical">
         {data.transitions.map(item => <Typography.Text key={item.profile_id}>{item.name} · {item.description}</Typography.Text>)}
@@ -150,9 +159,27 @@ export function PersonTalent({ request, employee, name, openPlan }: { request: R
       </Space> : <Typography.Text type="secondary">Для текущего профиля карьерных переходов пока нет.</Typography.Text>}
       <TalentError error={saveGoal.error} />
     </Card>
-    {data.target && <GapCard title="Целевой профиль" report={data.target} catalog={catalog.data} profile={data} onAssess={onAssess} />}
     <CareerGoals path={path} request={request} />
-    <History key={path} path={path} request={request} catalog={catalog.data} />
+
+      </div>},
+      ...(canUseLearning ? [{key:'learning',label:'Обучение и тесты',children:<div className="stack">
+    {(data.can_self || data.can_assess) && <PersonTests request={request} employee={employee} canSelf={data.can_self} canAssess={data.can_assess}/>}
+    {(data.can_self || data.can_assess) && <PersonLearning request={request} employee={employee}/>}
+    {(data.can_self || data.can_assess) && <DevelopmentRecommendations request={request} employee={employee} catalog={catalog.data}/>}
+
+
+      </div>}] : []),
+    ]}/>
+    <Card title="ИПР и адаптация">
+      <Table<TalentProfile['development'][number]> rowKey="plan_id" dataSource={data.development}
+        locale={{ emptyText: 'Нет доступных сведений о планах' }} pagination={{pageSize: 5}}
+        columns={[
+          {title: 'План', render: (_, row) => <Link to={'/plans/' + row.plan_id}>{row.adaptation ? 'План адаптации' : 'ИПР'}</Link>},
+          {title: 'Статус', render: (_, row) => ({active: 'Действует', completed: 'Завершён', cancelled: 'Отменён'})[row.status] ?? row.status},
+          {title: 'Прогресс', render: (_, row) => row.progress === null ? 'Не рассчитано' : row.progress.toFixed(1) + '%'},
+          {title: 'Актуализация', render: (_, row) => date(row.synced_at)},
+        ]}/>
+    </Card>
     <Modal open={!!editor} destroyOnHidden footer={null} onCancel={() => setEditor(null)}
       title={editor?.kind === 'decision' ? 'Решение по предварительной оценке' : editor?.kind === 'self' ? 'Самооценка' : 'Оценка руководителя'}>
       {editor && <Form<AssessmentForm> key={editor.requestId} layout="vertical" initialValues={{ mode: 'final', decision: 'confirm' }}
@@ -174,7 +201,7 @@ export function PersonTalent({ request, employee, name, openPlan }: { request: R
           <Button onClick={() => setEditor(null)}>Отмена</Button></Space>
       </Form>}
     </Modal>
-  </Space>;
+  </div>;
 }
 
 function CareerGoals({ path, request }: { path: string; request: Request }) {
@@ -183,7 +210,7 @@ function CareerGoals({ path, request }: { path: string; request: Request }) {
     queryKey: ['talent', path, 'career-goals', before],
     queryFn: () => request<CareerGoal[]>(path + '/career-goals' + (before ? '?before=' + before : '')),
   });
-  const date = (value: string) => new Date(value).toLocaleString('ru-RU');
+  const date = useDateTime();
   return <Card title="История карьерных целей">
     <TalentError error={goals.error} />
     <Table<CareerGoal> rowKey="id" size="small" loading={goals.isPending} dataSource={goals.data} pagination={false}

@@ -35,7 +35,7 @@ const app = process.env.STAGE3_ORIGIN || 'http://localhost:8081';
       await catalogPost('position-profiles', {
         name: 'HRIS fixture Developer', requirements: [{ competency_id: competency.id, level: 2 }],
       });
-      await page.getByRole('button', { name: 'Интеграции' }).click();
+      await page.getByRole('link', { name: 'Интеграции' }).click();
       await page.getByLabel('Тип сопоставления').press('ArrowDown');
       await page.getByText('Привязать аккаунт IAM', { exact: true }).click();
       await page.getByLabel('Subject из IAM').fill('fixture-linked');
@@ -57,9 +57,9 @@ const app = process.env.STAGE3_ORIGIN || 'http://localhost:8081';
       const employee = page.getByRole('row').filter({ hasText: 'Stage 3 HRIS Developer' });
       await employee.getByRole('button', { name: 'Создать новую запись' }).click();
       await employee.waitFor({ state: 'detached' });
-      await page.getByRole('button', { name: 'Сотрудники', exact: true }).click();
+      await page.getByRole('link', { name: 'Сотрудники', exact: true }).click();
       const imported = page.getByRole('row').filter({ hasText: 'hris-developer@example.test' });
-      await imported.getByRole('button', { name: 'Профиль развития' }).click();
+      await imported.getByRole('link', { name: 'Профиль развития' }).click();
       for (let attempt = 0; attempt < 20; attempt++) {
         if (await page.getByText('Текущий профиль · HRIS fixture Developer · версия 1', { exact: true }).count()) break;
         await page.waitForTimeout(500);
@@ -78,7 +78,7 @@ const app = process.env.STAGE3_ORIGIN || 'http://localhost:8081';
         await page.getByRole('button', { name: 'Войти через корпоративный IAM' }).click();
         await page.getByRole('link', { name: account, exact: true }).click();
         if (works) {
-          await page.getByRole('button', { name: 'Интеграции' }).waitFor();
+          await page.getByRole('link', { name: 'Интеграции' }).waitFor();
           assert.equal(await page.getByText('Сменить пароль', { exact: true }).count(), 0);
           assert.equal(await page.evaluate(() => location.search), '');
           const storage = await page.evaluate(() => Object.values(localStorage).concat(Object.values(sessionStorage)).join(''));
@@ -87,7 +87,7 @@ const app = process.env.STAGE3_ORIGIN || 'http://localhost:8081';
           await page.getByRole('button', { name: 'Войти через корпоративный IAM' }).waitFor();
         } else {
           await page.getByText('Корпоративный вход не выполнен.', { exact: false }).waitFor();
-          assert.equal(await page.getByRole('button', { name: 'Интеграции' }).count(), 0);
+          assert.equal(await page.getByRole('link', { name: 'Интеграции' }).count(), 0);
         }
       } finally {
         await context.close();

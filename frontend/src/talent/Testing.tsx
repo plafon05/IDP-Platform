@@ -1,3 +1,5 @@
+import { CalendarDateInput } from '../shared/ui/CalendarDateInput';
+import { toOrganizationInstant, useDateTime, useOrganizationTimeZone } from '../shared/ui/dateTime';
 import { useEffect, useState } from 'react';
 import { Alert, Button, Card, Checkbox, Form, Input, InputNumber, Modal, Radio, Select, Space, Table, Typography } from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -22,7 +24,6 @@ type TestDetail = {
   answers?: { question: number; answer: Answer; points: number | null }[];
 };
 const testPath = '/talent/tests';
-const time = (value: string) => new Date(value).toLocaleString('ru-RU');
 
 export function TestLibrary({ request, actor, manager, admin }: { request: Request; actor: string; manager: boolean; admin: boolean }) {
   const cache = useQueryClient();
@@ -100,6 +101,7 @@ export function TestLibrary({ request, actor, manager, admin }: { request: Reque
 }
 
 export function TestAttemptDialog({ request, employee, assignment, self, close }: { request: Request; employee: string; assignment: string; self: boolean; close: () => void }) {
+  const time = useDateTime();
   const cache = useQueryClient();
   const [clock,setClock]=useState(()=>Date.now());
   useEffect(()=>{const timer=window.setInterval(()=>setClock(Date.now()),1000);return ()=>window.clearInterval(timer);},[]);
@@ -154,6 +156,8 @@ export function TestAttemptDialog({ request, employee, assignment, self, close }
 }
 
 export function PersonTests({ request, employee, canSelf, canAssess }: { request: Request; employee: string; canSelf: boolean; canAssess: boolean }) {
+  const time = useDateTime();
+  const zone = useOrganizationTimeZone();
   const path = '/talent/people/' + employee + '/test-assignments';
   const cache = useQueryClient();
   const [opened,setOpened] = useState<string>();
@@ -178,11 +182,23 @@ export function PersonTests({ request, employee, canSelf, canAssess }: { request
     {opened && <TestAttemptDialog request={request} employee={employee} assignment={opened} self={canSelf} close={()=>setOpened(undefined)}/>}
     {assign && <Modal open title="Назначить самостоятельный тест" footer={null} onCancel={()=>setAssign(false)}>
       <TalentError error={forms.error || mutation.error}/>
-      <Form layout="vertical" initialValues={{minutes:30}} onFinish={(values: {test_version_id:string;deadline:string;minutes:number})=>mutation.mutate({value:{
-        request_id:requestId,test_version_id:values.test_version_id,deadline:new Date(values.deadline).toISOString(),duration:values.minutes*60,
-      }})}>
+      <Form layout="vertical" initialValues={{minutes:30}} onFinish={(values: {test_version_id:string;day:string;clock:string;minutes:number})=>{
+        const deadline=toOrganizationInstant(values.day,values.clock,zone);
+        if (deadline) mutation.mutate({value:{
+          request_id:requestId,test_version_id:values.test_version_id,deadline,duration:values.minutes*60,
+        }});
+      }}>
         <Form.Item name="test_version_id" label="Версия теста — Обязательное поле" rules={required}><Select showSearch optionFilterProp="label" loading={forms.isPending} options={forms.data?.map(v=>({value:v.test_version_id,label:v.title+' · версия '+v.version}))}/></Form.Item>
-        <Form.Item name="deadline" label="Срок по местному времени — Обязательное поле" rules={required}><Input type="datetime-local"/></Form.Item>
+        <div className="form-grid">
+          <Form.Item name="day" label="Дата окончания — Обязательное поле" rules={required}><CalendarDateInput /></Form.Item>
+          <Form.Item name="clock" label={`Время окончания (${zone}) — Обязательное поле`} dependencies={['day']}
+            rules={[...required, ({ getFieldValue }) => ({ validator: async (_, clock: string) => {
+              const day = getFieldValue('day');
+              if (day && clock && !toOrganizationInstant(day, clock, zone)) {
+                throw new Error('Введите однозначное время в формате ЧЧ:ММ');
+              }
+            } })]}><Input placeholder="ЧЧ:ММ" maxLength={5} /></Form.Item>
+        </div>
         <Form.Item name="minutes" label="Длительность в минутах — Обязательное поле" rules={required}><InputNumber min={1} max={10080} precision={0}/></Form.Item>
         <Button htmlType="submit" type="primary" loading={mutation.isPending}>Назначить</Button>
       </Form>

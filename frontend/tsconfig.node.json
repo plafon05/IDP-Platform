@@ -1,6 +1,7 @@
 {
   "compilerOptions": {
     "composite": true,
+    "outDir": "./node_modules/.cache/vite-config",
     "target": "ES2022",
     "lib": ["ES2022", "WebWorker"],
     "module": "ESNext",

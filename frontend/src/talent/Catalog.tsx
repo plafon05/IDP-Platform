@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Card, Collapse, Form, Input, Select, Space, Spin, Table, Tabs, Typography } from 'antd';
+import { Alert, Button, Card, Empty, Form, Input, Modal, Select, Space, Spin, Table, Tabs, Tag, Typography } from 'antd';
+import { Link, useSearchParams } from 'react-router-dom';
 import { catalogKey, catalogPath, required, talentPath, type Catalog as CatalogData, type Competency, type PositionProfile, type ProfileRef, type ProfileVersion, type Request, type Requirement, type Transition } from './api';
 
 export function TalentError({ error }: { error: unknown }) {
@@ -45,39 +46,68 @@ function Competencies({ catalog, request }: { catalog: CatalogData; request: Req
   const [editing, setEditing] = useState<Competency | null>(null);
   const [open, setOpen] = useState(false);
   const save = useCatalogCommand(request, () => { setOpen(false); form.resetFields(); });
+  const [params] = useSearchParams();
+  const [search, setSearch] = useState('');
+  const [groupFilter, setGroupFilter] = useState<string>();
   const group = new Map(catalog.groups.map(item => [item.id, item.name]));
-  return <Card title="Компетенции и шкалы">
-    {catalog.can_manage && <Button disabled={catalog.groups.length === 0} onClick={() => { form.resetFields(); setEditing(null); setOpen(true); save.reset(); }}>Добавить компетенцию</Button>}
-    {catalog.can_manage && !catalog.groups.length && <Typography.Paragraph>Сначала добавьте группу компетенций.</Typography.Paragraph>}
-    {open && <Form form={form} layout="vertical" initialValues={{ levels: ['', ''] }} onFinish={values => {
+  const selected = catalog.competencies.find(item => item.id === params.get('competency'));
+  const items = catalog.competencies.filter(item => (!groupFilter || item.group_id === groupFilter)
+    && item.name.toLocaleLowerCase('ru').includes(search.trim().toLocaleLowerCase('ru')));
+  function edit(row?: Competency) {
+    form.resetFields();
+    if (row) form.setFieldsValue({group_id: row.group_id, name: row.name, description: row.description});
+    setEditing(row ?? null); setOpen(true); save.reset();
+  }
+  return <div className="catalog-grid">
+    <Card title="Каталог" extra={catalog.can_manage && <Button type="primary" disabled={!catalog.groups.length} onClick={() => edit()}>Добавить компетенцию</Button>}>
+      {catalog.can_manage && !catalog.groups.length && <Alert message="Сначала добавьте группу компетенций." type="info" />}
+      <div className="toolbar">
+        <Input.Search className="directory-search" aria-label="Поиск компетенции" placeholder="Название компетенции" allowClear onSearch={setSearch} />
+        <Select aria-label="Группа компетенций" placeholder="Все группы" allowClear onChange={setGroupFilter}
+          style={{minWidth: 145}} options={catalog.groups.map(item => ({value:item.id,label:item.name}))} />
+      </div>
+      <Table<Competency> rowKey="id" dataSource={items} pagination={{pageSize:10}} locale={{emptyText:'Компетенций пока нет'}} columns={[
+        {title:'Компетенция',render:(_,row)=><Link aria-current={row.id===selected?.id ? 'true' : undefined} to={'?competency='+row.id}>{row.name}</Link>},
+        {title:'Группа',render:(_,row)=>group.get(row.group_id)},
+      ]}/>
+    </Card>
+    <Card title={selected?.name || 'Шкала уровней'} extra={catalog.can_manage && selected && <Button onClick={() => edit(selected)}>Изменить</Button>}>
+      {selected ? <>
+        <div className="status-meta"><Tag>{group.get(selected.group_id)}</Tag></div>
+        {selected.description && <Typography.Paragraph>{selected.description}</Typography.Paragraph>}
+        <Table rowKey="level" dataSource={selected.levels} pagination={false} size="small" columns={[
+          {title:'Уровень',dataIndex:'level',width:85,render:level=><Tag color="blue">{level}</Tag>},
+          {title:'Описание',dataIndex:'description'},
+        ]}/>
+      </> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={params.has('competency') ? 'Компетенция недоступна' : 'Выберите компетенцию из каталога'} />}
+    </Card>
+    <Modal open={open} title={editing ? 'Изменение компетенции' : 'Новая компетенция'} footer={null}
+      onCancel={() => setOpen(false)} forceRender width={660}>
+    <Form form={form} layout="vertical" initialValues={{ levels: ['', ''] }} onFinish={values => {
       const body = { group_id: values.group_id, name: values.name, description: values.description ?? '' };
       save.mutate(editing
         ? { path: '/competencies/' + editing.id, body: { ...body, revision: editing.revision }, method: 'PUT' }
         : { path: '/competencies', body: { ...body, levels: values.levels } });
     }}>
-      <Form.Item name="group_id" label="Группа" rules={required}><Select options={catalog.groups.map(item => ({ value: item.id, label: item.name }))} /></Form.Item>
-      <Form.Item name="name" label="Название компетенции" rules={required}><Input maxLength={200} /></Form.Item>
+      <div className="form-grid">
+        <Form.Item name="group_id" label="Группа" rules={required}><Select options={catalog.groups.map(item => ({ value: item.id, label: item.name }))} /></Form.Item>
+        <Form.Item name="name" label="Название компетенции" rules={required}><Input maxLength={200} /></Form.Item>
+      </div>
       <Form.Item name="description" label="Описание"><Input.TextArea maxLength={2000} /></Form.Item>
       {!editing && <Form.List name="levels">{(fields, { add, remove }) => <>
-        {fields.map((field, index) => <Space key={field.key} align="baseline" wrap>
-          <Form.Item name={field.name} label={`Описание уровня ${index + 1}`} rules={required}><Input maxLength={1000} /></Form.Item>
-          {index === fields.length - 1 && fields.length > 2 && <Button onClick={() => remove(index)}>Убрать уровень</Button>}
-        </Space>)}
+        {fields.map((field, index) => <Form.Item key={field.key} label={`Описание уровня ${index + 1}`}>
+          <Space.Compact block>
+            <Form.Item name={field.name} noStyle rules={required}><Input.TextArea autoSize maxLength={1000} aria-label={`Описание уровня ${index + 1}`} /></Form.Item>
+            {index === fields.length - 1 && fields.length > 2 && <Button onClick={() => remove(index)}>Убрать уровень</Button>}
+          </Space.Compact>
+        </Form.Item>)}
         <Form.Item><Button disabled={fields.length >= 20} onClick={() => add('')}>Добавить уровень</Button></Form.Item>
       </>}</Form.List>}
-      <Space><Button type="primary" htmlType="submit" loading={save.isPending}>Сохранить компетенцию</Button><Button onClick={() => setOpen(false)}>Отмена</Button></Space>
-    </Form>}
-    <TalentError error={save.error} />
-    <Table<Competency> rowKey="id" size="small" dataSource={catalog.competencies} locale={{ emptyText: 'Компетенций пока нет' }} columns={[
-      { title: 'Компетенция', dataIndex: 'name' },
-      { title: 'Группа', render: (_, row) => group.get(row.group_id) },
-      { title: 'Описание', dataIndex: 'description' },
-      { title: 'Шкала', render: (_, row) => <ol>{row.levels.map(level => <li key={level.level}>{level.description}</li>)}</ol> },
-      ...(catalog.can_manage ? [{ title: 'Действия', render: (_: unknown, row: Competency) => <Button onClick={() => {
-        form.resetFields(); form.setFieldsValue({ group_id: row.group_id, name: row.name, description: row.description }); setEditing(row); setOpen(true); save.reset();
-      }}>Изменить</Button> }] : []),
-    ]} />
-  </Card>;
+      <TalentError error={save.error} />
+      <Space wrap><Button type="primary" htmlType="submit" loading={save.isPending}>Сохранить компетенцию</Button><Button onClick={() => setOpen(false)}>Отмена</Button></Space>
+    </Form>
+    </Modal>
+  </div>;
 }
 
 function RequirementFields({ competencies }: { competencies: Competency[] }) {
@@ -105,8 +135,12 @@ function RequirementFields({ competencies }: { competencies: Competency[] }) {
 
 type ProfileForm = { name?: string; requirements: Requirement[] };
 function Profiles({ catalog, request }: { catalog: CatalogData; request: Request }) {
-  const [profileID, setProfileID] = useState<string>();
-  const [version, setVersion] = useState<number>();
+  const [params, setParams] = useSearchParams();
+  const profileID = params.get('profile') || undefined;
+  const version = Number(params.get('version')) || undefined;
+  function selectProfile(id?: string, selected?: number) {
+    setParams({ ...(id ? {profile:id} : {}), ...(selected ? {version:String(selected)} : {}) });
+  }
   const [editor, setEditor] = useState<PositionProfile | 'new' | null>(null);
   const [form] = Form.useForm<ProfileForm>();
   const profile = catalog.profiles.find(item => item.id === profileID);
@@ -119,21 +153,27 @@ function Profiles({ catalog, request }: { catalog: CatalogData; request: Request
     queryKey: ['talent', 'version', profileID, selectedVersion], enabled: !!profileID && !!selectedVersion,
     queryFn: () => request<ProfileVersion>('/talent/position-profiles/' + profileID + '/versions/' + selectedVersion),
   });
-  const save = useCatalogCommand(request, () => { setEditor(null); setVersion(undefined); form.resetFields(); });
+  const save = useCatalogCommand(request, () => {
+    setEditor(null); form.resetFields();
+    if (version !== undefined) selectProfile(profileID);
+  });
   const names = new Map(catalog.competencies.map(item => [item.id, item.name]));
   return <Card title="Профили должностей">
-    <Space wrap>
+    <div className="toolbar">
       <Select placeholder="Профиль должности" aria-label="Профиль должности" style={{ minWidth: 240 }} value={profileID}
-        options={catalog.profiles.map(item => ({ value: item.id, label: item.name }))} onChange={id => { setProfileID(id); setVersion(undefined); setEditor(null); }} />
-      {profile && <Select aria-label="Версия профиля" value={selectedVersion} onChange={setVersion}
+        options={catalog.profiles.map(item => ({ value: item.id, label: item.name }))} onChange={id => { selectProfile(id); setEditor(null); }} />
+      {profile && <Select aria-label="Версия профиля" value={selectedVersion} onChange={value => selectProfile(profileID, value)}
         options={versions.data?.map(item => ({ value: item.version, label: `Версия ${item.version}` }))} />}
       {catalog.can_manage && <Button disabled={!catalog.competencies.length} onClick={() => { form.resetFields(); setEditor('new'); save.reset(); }}>Создать профиль</Button>}
       {catalog.can_manage && profile && detail.data && selectedVersion === profile.version && <Button onClick={() => {
         form.resetFields(); form.setFieldsValue({ requirements: detail.data.requirements }); setEditor(profile); save.reset();
       }}>Новая версия</Button>}
-    </Space>
+    </div>
+    {profileID && !profile && <Alert type="warning" message="Профиль недоступен" />}
     {!catalog.profiles.length && <Typography.Paragraph>Профилей должностей пока нет.</Typography.Paragraph>}
     <TalentError error={versions.error || detail.error || save.error} />
+    <Modal open={!!editor} title={editor==='new' ? 'Новый профиль' : 'Новая версия профиля'} width={740}
+      footer={null} onCancel={() => setEditor(null)}>
     {editor && <Form form={form} layout="vertical" initialValues={{ requirements: [{}] }} onFinish={values => {
       save.mutate(editor === 'new'
         ? { path: '/position-profiles', body: values }
@@ -143,7 +183,7 @@ function Profiles({ catalog, request }: { catalog: CatalogData; request: Request
         : <Typography.Paragraph>{editor.name} · новая версия</Typography.Paragraph>}
       <RequirementFields competencies={catalog.competencies} />
       <Space><Button htmlType="submit" type="primary" loading={save.isPending}>Опубликовать требования</Button><Button onClick={() => setEditor(null)}>Отмена</Button></Space>
-    </Form>}
+    </Form>}</Modal>
     {profile && <Table<Requirement> rowKey="competency_id" size="small" loading={detail.isFetching} dataSource={detail.data?.requirements}
       locale={{ emptyText: 'Требований нет' }} columns={[
         { title: 'Компетенция', render: (_, row) => names.get(row.competency_id) },
@@ -186,17 +226,20 @@ function Transitions({ catalog, request }: { catalog: CatalogData; request: Requ
   </Card>;
 }
 
-export function TalentCatalog({ request, tab = 'competencies' }: { request: Request; tab?: string }) {
+export function TalentCatalog({ request, tab = 'competencies' }: { request: Request; tab?: 'competencies' | 'profiles' }) {
   const catalog = useQuery({ queryKey: catalogKey, queryFn: () => request<CatalogData>(catalogPath) });
+  const [params, setParams] = useSearchParams();
   if (catalog.isPending) return <Spin tip="Загрузка справочника"><div style={{ minHeight: 80 }} /></Spin>;
   if (catalog.isError) return <TalentError error={catalog.error} />;
   const props = { catalog: catalog.data, request };
-  return <Tabs defaultActiveKey={tab} items={[
-    { key: 'competencies', label: 'Компетенции', children: <Space direction="vertical" style={{ width: '100%' }}>
-      <Collapse items={[{ key: 'groups', label: 'Группы компетенций', children: <Groups {...props} /> }]} />
-      <Competencies {...props} />
-    </Space> },
-    { key: 'profiles', label: 'Профили должностей', children: <Profiles {...props} /> },
-    { key: 'transitions', label: 'Карьерные маршруты', children: <Transitions {...props} /> },
-  ]} />;
+  const alternate = tab === 'competencies' ? 'groups' : 'transitions';
+  return <Tabs activeKey={params.get('tab') === alternate ? alternate : tab} onChange={key => setParams(key === tab ? {} : {tab:key})} items={
+    tab === 'competencies' ? [
+      { key: 'competencies', label: 'Компетенции и шкалы', children: <Competencies {...props} /> },
+      { key: 'groups', label: 'Группы компетенций', children: <Groups {...props} /> },
+    ] : [
+      { key: 'profiles', label: 'Профили должностей', children: <Profiles {...props} /> },
+      { key: 'transitions', label: 'Карьерные маршруты', children: <Transitions {...props} /> },
+    ]
+  } />;
 }

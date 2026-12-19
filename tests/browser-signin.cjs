@@ -18,7 +18,7 @@ async function signIn(page, origin, user) {
     assert.equal(response.status(), 200, 'Browser login failed');
     break;
   }
-  await page.getByRole('button', {name:'Мой профиль', exact:true}).waitFor();
+  await page.getByRole('link', {name:'Мой профиль', exact:true}).waitFor();
 }
 
 module.exports = { signIn };

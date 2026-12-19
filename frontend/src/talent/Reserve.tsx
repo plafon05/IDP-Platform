@@ -1,3 +1,4 @@
+import { useDateTime } from '../shared/ui/dateTime';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Card, Checkbox, Form, Input, InputNumber, Modal, Select, Space, Table } from 'antd';
@@ -20,6 +21,7 @@ const states: Record<string, string> = {
 };
 
 export function Reserve({ request, canConfigure }: { request: Request; canConfigure: boolean }) {
+  const date = useDateTime();
   const cache = useQueryClient();
   const [profile, setProfile] = useState('');
   const [history, setHistory] = useState<Candidate>();
@@ -114,7 +116,7 @@ export function Reserve({ request, canConfigure }: { request: Request; canConfig
       <Table<LogEntry> rowKey="command_id" loading={logs.isPending} dataSource={logs.data && [...logs.data.decisions, ...logs.data.recommendations]}
         columns={[
           { title: 'Событие', render: (_, row) => row.included === undefined ? 'Рекомендация' : row.included ? 'Включение' : 'Исключение' },
-          { title: 'Когда', render: (_, row) => new Date(row.created_at).toLocaleString('ru-RU') },
+          { title: 'Когда', render: (_, row) => date(row.created_at) },
           { title: 'Основание', dataIndex: 'reason' }, { title: 'Автор', dataIndex: 'author_id' },
           { title: 'Версия', dataIndex: 'profile_version' },
         ]} />
