@@ -65,7 +65,9 @@ func (a *app) testLibrary(w http.ResponseWriter, r *http.Request, actor access) 
 	}
 	var body json.RawMessage
 	err = a.db.QueryRow(r.Context(), `WITH filtered AS (
- SELECT t.id,t.owner_id,t.revision,t.published,v.id AS test_version_id,v.version,v.title,v.form,
+ SELECT t.id,t.owner_id,t.revision,t.published,v.id AS test_version_id,v.version,v.title,
+ CASE WHEN $3 THEN v.form ELSE (SELECT jsonb_agg((q - 'correct') || jsonb_build_object('points',0) ORDER BY n)
+  FROM jsonb_array_elements(v.form) WITH ORDINALITY AS questions(q,n)) END AS form,
  v.instructions,v.topics,v.competency_ids,v.profile_ids,v.difficulty,v.author_name
  FROM test_templates t JOIN test_versions v ON v.template_id=t.id
  WHERE ($2::uuid IS NULL AND v.version=t.version OR $2=t.id)

@@ -40,7 +40,7 @@ async function run() {
     await preview.getByLabel(/Проверить форму/).fill('Пробный ответ');
     await preview.getByRole('button',{name:'Отправить ответы'}).click();
     await preview.getByText('Предпросмотр завершён. Ответы не сохранены.').waitFor();
-    await manager.keyboard.press('Escape');
+    await preview.locator('.ant-modal-close').click();
     await preview.waitFor({state:'hidden'});
     const publish = row.getByRole('button',{name:'Опубликовать',exact:true});
     await publish.waitFor();

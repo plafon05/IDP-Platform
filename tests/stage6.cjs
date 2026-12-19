@@ -104,6 +104,9 @@ async function run() {
   await outsider.call(testsPath,undefined,403);
   await manager.call(testLibrary+'/'+template.id,{published:true,expected_revision:template.revision},200,'PUT');
   assert.equal((await outsider.call(testLibrary+'?scope=library&q='+suffix)).items[0].test_version_id,v1.test_version_id);
+  const hrVersion=(await hr(testLibrary+'?scope=library&q='+suffix)).items[0];
+  assert.equal(hrVersion.form[0].correct,undefined);
+  assert.equal(hrVersion.form[0].points,0);
   const filters=new URLSearchParams({q:suffix,scope:'library',topic:'Практика',author:manager.id,difficulty:'medium',competency_id:competencies[0],profile_id:profile.profile_id});
   const page=await outsider.call(testLibrary+'?'+filters);
   assert.equal(page.total,1);
@@ -111,6 +114,18 @@ async function run() {
   assert.equal(page.items[0].test_version_id,v1.test_version_id);
   assert.deepEqual((await outsider.call(testLibrary+'?'+filters+'&page=2')).items,[]);
   await outsider.call(testLibrary+'?page_size=21',undefined,400);
+  const paginationTag=randomUUID();
+  for(let group=0;group<7;group++){
+    await Promise.all(Array.from({length:3},(_,idx)=>manager.call(testLibrary,{
+      title:paginationTag+' '+String(group*3+idx).padStart(2,'0'),form:[open],published:false,
+    })));
+  }
+  const firstPage=await manager.call(testLibrary+'?scope=archive&q='+paginationTag);
+  const nextPage=await manager.call(testLibrary+'?scope=archive&q='+paginationTag+'&page=2');
+  assert.equal(firstPage.total,21);
+  assert.equal(firstPage.items.length,20);
+  assert.equal(nextPage.items.length,1);
+  assert(!firstPage.items.some(item=>item.id===nextPage.items[0].id));
   const preview=testLibrary+'/'+template.id+'/versions/'+v1.test_version_id+'/preview';
   assert.equal((await outsider.call(preview)).instructions,'Ответьте по порядку');
   assert.equal((await manager.call(preview)).form[0].correct,undefined);
