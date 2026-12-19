@@ -50,8 +50,16 @@ sasl.mechanism=PLAIN
 sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="admin" password="$KAFKA_ADMIN_PASSWORD";
 PROPERTIES
         /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --producer.config "$config" \
-            --topic "$1" --property parse.key=true --property 'key.separator=|'
+            --topic "$1" --sync --property parse.key=true --property 'key.separator=|'
     ''', "producer", topic, data=data)
+
+
+def partition_end(topic, partition):
+    output = run("run", "--rm", "-T", "--no-deps", "kafka-init", "get-offsets",
+                 "--topic", topic, "--partitions", str(partition), "--time", "latest").stdout.strip()
+    prefix = f"{topic}:{partition}:"
+    assert output.startswith(prefix), f"Missing Kafka log end for {topic} partition {partition}: {output}"
+    return int(output[len(prefix):])
 
 
 def uid():
@@ -142,11 +150,28 @@ until(lambda: (p := pending("talent", "talent-v1")) and p["last_replay_code"] ==
 replace("talent", row, department, original, before=[(department, prerequisite)])
 until(lambda: sql("talent", f"SELECT name || '/' || revision FROM department_projection WHERE department_id='{department}'") == "successor/3",
       "personnel correction and ordered successor")
-produce("employee.events.v1", (department, original), (department, later))
-until(lambda: sql("talent", f"""SELECT last_offset FROM kafka_consumer_progress
- WHERE consumer_group='talent-v1' AND partition_id={row['partition_id']}""") == str(row["message_offset"] + 3),
-      "duplicate events reached the durable watermark")
+topic, partition = row["topic"], row["partition_id"]
+# Other records in the same partition can consume offsets before the duplicates.
+intervening = [organization(prerequisite["payload"]["name"], 1) for _ in range(3)]
+produce(topic, *((department, item) for item in intervening))
+before = partition_end(topic, partition)
+assert before >= row["message_offset"] + 2 + len(intervening), "Intervening records reached the fixture partition"
+
+produce(topic, (department, original), (department, later))
+end = partition_end(topic, partition)
+assert end >= before + 2, f"Expected two acknowledged duplicate records in {topic} partition {partition}"
+# Kafka reports the next offset, whereas PostgreSQL stores the last persisted offset.
+required_offset = end - 1
+watermark = f"""SELECT last_offset FROM kafka_consumer_progress
+ WHERE consumer_group='talent-v1' AND topic='{topic}' AND partition_id={partition}"""
+try:
+    until(lambda: int(sql("talent", watermark) or "-1") >= required_offset,
+          f"Duplicate events did not reach {topic} partition {partition} offset {required_offset}")
+except AssertionError as error:
+    raise AssertionError(f"{error}, last_offset={sql('talent', watermark) or 'missing'}") from error
+assert sql("talent", f"SELECT name || '/' || revision FROM department_projection WHERE department_id='{department}'") == "successor/3"
 assert sql("talent", f"SELECT count(*) FROM processed_events WHERE event_id IN ('{prerequisite['event_id']}','{original['event_id']}','{later['event_id']}')") == "3"
+print(f"Talent personnel: durable watermark {sql('talent', watermark)} covers duplicate delivery through offset {required_offset} in partition {partition}")
 until(lambda: status("talent") == 200, "Talent ready after ordered replay")
 print("Talent personnel: permanent error, committed quarantine, restart, rejected replay, repair and dependent order passed")
 
