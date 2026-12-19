@@ -2220,6 +2220,11 @@
           {
             "type": "object",
             "properties": {
+              "organization_time_zone": {
+                "type": "string",
+                "description": "IANA time zone used to display organization dates and times",
+                "example": "Europe/Moscow"
+              },
               "mode": {
                 "type": "string",
                 "enum": [
@@ -2228,12 +2233,18 @@
               }
             },
             "required": [
+              "organization_time_zone",
               "mode"
             ]
           },
           {
             "type": "object",
             "properties": {
+              "organization_time_zone": {
+                "type": "string",
+                "description": "IANA time zone used to display organization dates and times",
+                "example": "Europe/Moscow"
+              },
               "mode": {
                 "type": "string",
                 "enum": [
@@ -2252,6 +2263,7 @@
               }
             },
             "required": [
+              "organization_time_zone",
               "mode",
               "authority",
               "client_id",

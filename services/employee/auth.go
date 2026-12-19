@@ -253,11 +253,18 @@ func (a *app) register(mux *http.ServeMux) {
 		}
 	}
 	mux.HandleFunc("GET /api/v1/auth/config", func(w http.ResponseWriter, r *http.Request) {
-		if !a.oidc() {
-			writeJSON(w, 200, map[string]string{"mode": "LOCAL"})
-			return
+		zone := os.Getenv("ORGANIZATION_TIMEZONE")
+		if zone == "" {
+			zone = "UTC"
 		}
-		writeJSON(w, 200, map[string]string{"mode": "OIDC", "authority": os.Getenv("OIDC_ISSUER"), "client_id": os.Getenv("OIDC_CLIENT_ID"), "scope": os.Getenv("OIDC_SCOPE")})
+		config := map[string]string{"mode": "LOCAL", "organization_time_zone": zone}
+		if a.oidc() {
+			config["mode"] = "OIDC"
+			config["authority"] = os.Getenv("OIDC_ISSUER")
+			config["client_id"] = os.Getenv("OIDC_CLIENT_ID")
+			config["scope"] = os.Getenv("OIDC_SCOPE")
+		}
+		writeJSON(w, 200, config)
 	})
 	mux.HandleFunc("GET /.well-known/jwks.json", func(w http.ResponseWriter, r *http.Request) {
 		keys := []any{}
