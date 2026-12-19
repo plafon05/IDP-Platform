@@ -20,16 +20,38 @@ async function run() {
     await editor.getByLabel('Вопрос — Обязательное поле').fill('Проверить форму');
     await editor.getByLabel('Тип — Обязательное поле').press('ArrowDown');
     await manager.getByText('Свободный ответ',{exact:true}).click();
-    await editor.getByRole('button',{name:'Сохранить',exact:true}).click();
+    const testsUrl = data.origin + '/api/v1/talent/tests';
+    const [created] = await Promise.all([
+      manager.waitForResponse(response => response.request().method() === 'POST' && response.url() === testsUrl),
+      editor.getByRole('button',{name:'Сохранить',exact:true}).click(),
+    ]);
+    assert.equal(created.status(),200,'Creation of the private test');
+    const draft = await created.json();
+    assert.equal(draft.published,false);
     await editor.waitFor({state:'hidden'});
-    await manager.getByRole('combobox',{name:'Раздел'}).press('ArrowDown');
+
+    const section = manager.getByRole('combobox',{name:'Раздел'});
+    await section.press('ArrowDown');
     await manager.getByText('Личный архив',{exact:true}).click();
-    const [published] = await Promise.all([
-      manager.waitForResponse(response => response.request().method() === 'PUT' && response.url().includes('/api/v1/talent/tests/')),
-      manager.getByRole('row').filter({hasText:title}).first().getByRole('button',{name:'Опубликовать',exact:true}).click(),
+    const row = manager.getByRole('row').filter({has:manager.getByRole('cell',{name:title,exact:true})});
+    const publish = row.getByRole('button',{name:'Опубликовать',exact:true});
+    await publish.waitFor();
+    const archiveUrl = testsUrl + '?scope=archive&q=';
+    await manager.route(archiveUrl, route => route.fulfill({status:503,json:{code:'UNAVAILABLE'}}),{times:1});
+    const [published, archiveRefresh] = await Promise.all([
+      manager.waitForResponse(response => response.request().method() === 'PUT' && response.url() === testsUrl + '/' + draft.id),
+      manager.waitForResponse(response => response.url() === archiveUrl),
+      publish.click(),
     ]);
     assert.equal(published.status(),200,'Publication of the test version');
-    await manager.getByRole('row').filter({hasText:title}).first().getByRole('button',{name:'Снять с публикации',exact:true}).waitFor();
+    assert.deepEqual(await published.json(),{...draft,published:true,revision:draft.revision+1});
+    assert.equal(archiveRefresh.status(),503,'Archive refresh failure was exercised');
+    const unpublish = row.getByRole('button',{name:'Снять с публикации',exact:true});
+    await unpublish.waitFor();
+
+    await section.press('ArrowDown');
+    await manager.getByText('Общая библиотека',{exact:true}).click();
+    await unpublish.waitFor();
 
     const staff=await browser.newPage();
     await signIn(staff,data.origin,data.employee);

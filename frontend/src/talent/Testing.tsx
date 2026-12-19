@@ -36,8 +36,21 @@ export function TestLibrary({ request, actor, manager, admin }: { request: Reque
   const history = useQuery({ queryKey: ['tests', 'versions', versions], enabled: !!versions, queryFn: () => request<TestVersion[]>(testPath + '/' + versions + '/versions') });
   const catalog = useQuery({ queryKey: catalogKey, queryFn: () => request<Catalog>(catalogPath) });
   const save = useMutation({
-    mutationFn: ({ id, values }: { id?: string; values: unknown }) => request(testPath + (id ? '/' + id : ''), values, id ? 'PUT' : 'POST'),
-    onSuccess: async () => { setEdit(undefined); await cache.invalidateQueries({ queryKey: ['tests'] }); },
+    mutationFn: ({ id, values }: { id?: string; values: { published: boolean; expected_revision: number; title?: string; form?: Question[] } }) =>
+      request<Pick<TestVersion, 'id' | 'published' | 'revision'>>(testPath + (id ? '/' + id : ''), values, id ? 'PUT' : 'POST'),
+    onSuccess: async (result, { values }) => {
+      setEdit(undefined);
+      if (!values.form) {
+        await cache.cancelQueries({ queryKey: ['tests'] });
+        cache.setQueriesData<TestVersion[]>({ queryKey: ['tests', 'archive'] }, rows =>
+          rows?.map(row => row.id === result.id && row.revision < result.revision ? { ...row, ...result } : row));
+        if (!result.published) {
+          cache.setQueriesData<TestVersion[]>({ queryKey: ['tests', 'library'] }, rows =>
+            rows?.filter(row => row.id !== result.id || row.revision >= result.revision));
+        }
+      }
+      await cache.invalidateQueries({ queryKey: ['tests'] });
+    },
   });
   const open = (value: TestVersion | 'new') => {
     save.reset();
@@ -51,11 +64,18 @@ export function TestLibrary({ request, actor, manager, admin }: { request: Reque
     <TalentError error={library.error || save.error} />
     <Table<TestVersion> rowKey="test_version_id" loading={library.isPending} dataSource={library.data} locale={{ emptyText: 'Тестов нет' }} columns={[
       { title:'Название',dataIndex:'title' }, { title:'Версия',dataIndex:'version' },
-      { title:'Действия',render:(_,row) => <Space wrap>
-        <Button onClick={() => setVersions(row.id)}>Версии и вопросы</Button>
-        {manager && row.owner_id === actor && <Button onClick={() => open(row)}>Создать новую версию</Button>}
-        {(manager && row.owner_id === actor || admin && row.published) && <Button loading={save.isPending} onClick={() => save.mutate({id:row.id,values:{expected_revision:row.revision,published:!row.published}})}>{row.published?'Снять с публикации':'Опубликовать'}</Button>}
-      </Space> },
+      { title:'Действия',render:(_,row) => {
+        const publicationLabel = row.published ? 'Снять с публикации' : 'Опубликовать';
+        return <Space wrap>
+          <Button onClick={() => setVersions(row.id)}>Версии и вопросы</Button>
+          {manager && row.owner_id === actor && <Button onClick={() => open(row)}>Создать новую версию</Button>}
+          {(manager && row.owner_id === actor || admin && row.published) && <Button
+            aria-label={publicationLabel} aria-busy={save.isPending} loading={save.isPending}
+            onClick={() => save.mutate({id:row.id,values:{expected_revision:row.revision,published:!row.published}})}>
+            {publicationLabel}
+          </Button>}
+        </Space>;
+      } },
     ]} />
     <Modal open={!!versions} title="Версии теста" footer={null} onCancel={() => setVersions(undefined)}>
       <TalentError error={history.error} />
