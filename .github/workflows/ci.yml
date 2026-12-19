@@ -155,9 +155,9 @@ jobs:
           if [[ -f .env.bootstrap ]]; then
             docker compose --env-file .env.bootstrap -f docker-compose.yml -f "$CI_COMPOSE_OVERRIDE" ps -a
           fi
-      - name: Stop foundation
+      - name: Remove disposable Compose project
         if: always()
         run: |
           if [[ -f .env.bootstrap ]]; then
-            docker compose --env-file .env.bootstrap -f docker-compose.yml -f "$CI_COMPOSE_OVERRIDE" down
+            docker compose --env-file .env.bootstrap -f docker-compose.yml -f "$CI_COMPOSE_OVERRIDE" down --remove-orphans --volumes
           fi

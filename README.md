@@ -54,13 +54,13 @@ npm --prefix frontend test
 npm --prefix frontend run lint
 ```
 
-На отдельном тестовом стеке запустите `BOOTSTRAP_ENV_FILE=.env.bootstrap python3 tests/bootstrap.py`. Сценарий проверяет роли через аутентифицированный TCP, запрет административного доступа паролем приложения, повтор миграций, восстановление дампа в отдельную restore_check и отказ readiness при остановке Employee DB. Удаляется только созданная тестовая БД. tests/employee.py и tests/resilience.py предназначены для локального тестового стенда, создают тестовые записи, временно останавливают зависимости и возвращают их в работу.
+На отдельном тестовом стеке запустите `BOOTSTRAP_ENV_FILE=.env.bootstrap python3 tests/bootstrap.py`. Сценарий проверяет роли через аутентифицированный TCP, запрет административного доступа паролем приложения, повтор миграций, восстановление дампа в отдельную restore_check и отказ readiness при остановке Employee DB. Удаляется только созданная тестовая БД. `tests/employee.py` и `tests/resilience.py` используют локальный тестовый стенд. Для `resilience.py` передайте имя этого Compose-проекта с префиксом `idp-stage` или `idp-kafka-recovery` через `COMPOSE_PROJECT_NAME` и адрес его Gateway через `EMPLOYEE_TEST_ORIGIN`, если порт отличается от 8081. Сценарий восстанавливает остановленные зависимости и удаляет временный relay даже при ошибке.
 
 Для автоматизированной тестовой установки с hr@example.test после bootstrap выполните tests/activate_installation.py. Он активирует тестовый HR через Mailpit и сохраняет случайный пароль в /tmp/idp-test-credentials.json с правами 0600. Затем:
 
 ```sh
 python3 tests/employee.py
-python3 tests/resilience.py
+COMPOSE_PROJECT_NAME=idp-stage2-verify python3 tests/resilience.py
 npm install --prefix /tmp/idp-browser-tests playwright@1.58.2
 /tmp/idp-browser-tests/node_modules/.bin/playwright install chromium
 NODE_PATH=/tmp/idp-browser-tests/node_modules node tests/browser.cjs
@@ -68,7 +68,7 @@ NODE_PATH=/tmp/idp-browser-tests/node_modules node tests/browser.cjs
 
 В рабочей SPA разделы, карточки сотрудников и оценки, ПР, ИПР и задания открываются по прямым ссылкам. Для ссылок SPA при размещении используется fallback на `index.html` из конфигурации web. Сервер отдельно проверяет права на каждую запись. Формы показывают даты в формате ДД.ММ.ГГГГ. Временные метки показываются с минутами и зоной `ORGANIZATION_TIMEZONE`. Для истории ИПР и ПА используется зона, сохранённая в экземпляре плана.
 
-Обычный CI на чистом стеке проверяет сборку, race и vet, генерацию SQL, контракты, миграции, LOCAL, кадровые данные, ПР и ИПР, тестирование и LMS с HTTPS-фикстурой, адаптацию, уведомления, кадровый резерв, аналитику, приватные отчёты и Kafka-карантин. Браузерные проверки работают в отдельных профилях Chromium. Перед публикацией релизных образов выполняется тот же обязательный workflow.
+Обычный CI на чистом стеке проверяет сборку, race и vet, генерацию SQL, контракты, миграции, LOCAL, кадровые данные, ПР и ИПР, тестирование и LMS с HTTPS-фикстурой, адаптацию, уведомления, кадровый резерв, аналитику, приватные отчёты и Kafka-карантин. Браузерные проверки работают в отдельных профилях Chromium. Перед публикацией релизных образов выполняется тот же обязательный workflow. После завершения CI удаляет контейнеры, сети и тома своего одноразового Compose-проекта, в том числе при ошибке.
 
 Для расширенной проверки выберите **Actions → CI → Run workflow** с параметром **operational**. Он добавляет остановку и восстановление SMTP и Analytics, отзыв действующего SSE-доступа, повтор событий, восстановление lease и очистку просроченных отчётов. Нагрузку, длительные измерения доступности и комплексное восстановление по ARCHITECTURE §16 проверяют отдельно на выделенном стенде.
 
@@ -118,7 +118,7 @@ flowchart LR
 ### Проверки третьего этапа
 
 - Контракт адаптера, проверка JWT и тесты ролей запускаются через `go test -race ./...` в модулях `services/employee` и `services/api-gateway`. Для PostgreSQL-сценария задайте `INTEGRATION_DATABASE_URL` с ролью `employee` в отдельной пустой тестовой БД после миграций 1–5 и запустите `go test -race -run TestPersonnelIntegrationsPostgres -count=1` в `services/employee`. Тест создаёт контрольные записи.
-- Для браузерной проверки запустите Compose под именем `idp-stage3-verify` с портами 8081 и 8026, выполните bootstrap и `tests/activate_installation.py` для `hr@example.test`. На Docker Desktop выполните `NODE_PATH=/путь/к/node_modules bash tests/stage3-oidc.sh` с установленными Playwright и Chromium. Скрипт поднимает тестовые HRIS и IAM на порту 18443, проверяет разбор кадровых записей, привязку аккаунта и вход OIDC, затем возвращает проект в LOCAL. Для чистого альтернативного проекта задайте `STAGE3_PROJECT` с префиксом `idp-stage3-` и используйте то же имя при запуске Compose и bootstrap.
+- Для браузерной проверки запустите Compose под именем `idp-stage3-verify` с портами 8081 и 8026, выполните bootstrap и `tests/activate_installation.py` для `hr@example.test`. На Docker Desktop выполните `NODE_PATH=/путь/к/node_modules bash tests/stage3-oidc.sh` с установленными Playwright и Chromium. Скрипт поднимает тестовые HRIS и IAM на порту 18443, проверяет разбор кадровых записей, привязку аккаунта и вход OIDC, затем удаляет контейнеры и сети выделенного проекта, в том числе при ошибке. Именованные тома сохраняются. Для чистого альтернативного проекта задайте `STAGE3_PROJECT` с префиксом `idp-stage3-` и используйте то же имя при запуске Compose и bootstrap.
 
 ## Профиль развития и оценка
 

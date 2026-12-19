@@ -4,23 +4,27 @@ set -euo pipefail
 umask 077
 project=${STAGE3_PROJECT:-idp-stage3-verify}
 [[ "$project" == idp-stage3-* ]]
-fixture_dir=$(mktemp -d)
 compose=(docker compose --env-file "${BOOTSTRAP_ENV_FILE:-.env.bootstrap}" -p "$project" -f docker-compose.yml)
+fixture_dir=
 fixture_pid=
-reconfigured=
 cleanup() {
-    if [[ -n "$reconfigured" ]]; then
-        AUTH_MODE=LOCAL OIDC_ISSUER= OIDC_CLIENT_ID= OIDC_AUDIENCE= OIDC_JWKS_URL= HRIS_URL= \
-            "${compose[@]}" up -d --no-deps --force-recreate employee api-gateway
-    fi
+    local status=$? cleanup_status=0
+    "${compose[@]}" down --remove-orphans || cleanup_status=$?
     if [[ -n "$fixture_pid" ]]; then
         kill "$fixture_pid" 2>/dev/null || true
         wait "$fixture_pid" 2>/dev/null || true
     fi
-    rm -f "$fixture_dir"/{fixture.key,fixture.crt,openssl.cnf,compose.yaml}
-    rmdir "$fixture_dir"
+    if [[ -n "$fixture_dir" ]]; then
+        rm -f "$fixture_dir"/{fixture.key,fixture.crt,openssl.cnf,compose.yaml} || cleanup_status=$?
+        rmdir "$fixture_dir" || cleanup_status=$?
+    fi
+    if (( status != 0 )); then exit "$status"; fi
+    exit "$cleanup_status"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+fixture_dir=$(mktemp -d)
 
 cat > "$fixture_dir/openssl.cnf" <<'CONFIG'
 [req]
@@ -67,7 +71,6 @@ export OIDC_JWKS_URL=https://host.docker.internal:18443/jwks
 export OIDC_CLIENT_ID=stage3-spa OIDC_AUDIENCE=stage3-api OIDC_SCOPE=openid
 export HRIS_URL=https://host.docker.internal:18443/hris/changes
 export HRIS_SOURCE=stage3-fixture HRIS_TOKEN=fixture-hris-token HRIS_INTERVAL=2s
-reconfigured=yes
 AUTH_MODE=LOCAL "${compose[@]}" -f "$fixture_dir/compose.yaml" up -d --no-deps --force-recreate employee api-gateway
 wait_for_gateway() {
     for attempt in {1..30}; do

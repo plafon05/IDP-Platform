@@ -1,14 +1,22 @@
 """SMTP recovery, two outbox workers and Kafka redelivery on the local test stack."""
-import http.cookiejar
 import json
-import re
+import os
 import secrets
+import signal
 import subprocess
+import sys
 import time
 import urllib.request
+from urllib.parse import urlsplit
 from pathlib import Path
 
-compose=["docker","compose","--env-file",".env.bootstrap","-f","docker-compose.yml"]
+project = os.environ.get("COMPOSE_PROJECT_NAME", "")
+if not project.startswith(("idp-stage", "idp-kafka-recovery")):
+    raise SystemExit("Set COMPOSE_PROJECT_NAME to the disposable IDP test project")
+compose = ["docker", "compose", "-p", project, "--env-file",
+           os.environ.get("BOOTSTRAP_ENV_FILE", ".env.bootstrap"), "-f", "docker-compose.yml"]
+if override := os.environ.get("EMPLOYEE_TEST_COMPOSE_OVERRIDE"):
+    compose.extend(["-f", override])
 def run(*args):
     return subprocess.run(compose+list(args),capture_output=True,check=True).stdout.decode()
 def count(query,cid):
@@ -19,8 +27,14 @@ def wait_count(query,cid):
         if count(query,cid)>0:return
         time.sleep(1)
     raise AssertionError("delivery state not reached")
-credentials=json.loads(Path("/tmp/idp-test-credentials.json").read_text())
-base="http://localhost:8081"
+credentials=json.loads(Path(os.environ.get("EMPLOYEE_TEST_CREDENTIALS", "/tmp/idp-test-credentials.json")).read_text())
+base=os.environ.get("EMPLOYEE_TEST_ORIGIN", "http://localhost:8081")
+origin = urlsplit(base)
+published = run("port", "api-gateway", "8080").splitlines()
+if (origin.scheme != "http" or origin.hostname not in {"localhost", "127.0.0.1"}
+        or origin.port is None or f"127.0.0.1:{origin.port}" not in published):
+    raise SystemExit("EMPLOYEE_TEST_ORIGIN must match the test project's loopback gateway port")
+signal.signal(signal.SIGTERM, lambda signum, _: sys.exit(128 + signum))
 def post(path,body,token=None):
     headers={"Content-Type":"application/json","Origin":base}
     if token:headers["Authorization"]="Bearer "+token
@@ -29,10 +43,11 @@ def post(path,body,token=None):
         return json.load(response),response.headers
 session,_=post("/auth/login",credentials)
 token=session["access_token"]
-run("run","--rm","-d","--no-deps","--name","idp-stage2-second-relay","employee")
+relay = f"{project}-second-relay-{secrets.token_hex(6)}"
 try:
-    run("stop","mailpit")
+    run("run", "--rm", "-d", "--no-deps", "--name", relay, "employee")
     try:
+        run("stop","mailpit")
         _,headers=post("/employees",{"full_name":"Проверка восстановления SMTP","email":"smtp-"+secrets.token_hex(5)+"@example.test","roles":["employee"],"position":"","active":True},token)
         cid=headers["X-Request-ID"]
         wait_count("SELECT count(*) FROM delivery_jobs WHERE correlation_id=:'cid' AND error_code='SMTP_FAILURE';",cid)
@@ -41,10 +56,14 @@ try:
     wait_count("SELECT count(*) FROM delivery_jobs WHERE correlation_id=:'cid' AND status='delivered';",cid)
     assert count("SELECT count(*) FROM delivery_jobs WHERE correlation_id=:'cid';",cid)==1
 finally:
-    subprocess.run(["docker","stop","idp-stage2-second-relay"],capture_output=True,check=True)
+    removed = subprocess.run(["docker", "rm", "-f", relay], capture_output=True, text=True)
+    if removed.returncode != 0 and "No such container" not in removed.stderr:
+        print(removed.stderr.strip(), file=sys.stderr)
+        if sys.exc_info()[0] is None:
+            removed.check_returncode()
 before=count("SELECT count(*) FROM delivery_jobs;","unused")
-run("stop","notification")
 try:
+    run("stop","notification")
     run("run","--rm","-T","--no-deps","kafka-init","consumer-groups","--group","notification-auth-mail-v1","--topic","employee.auth-mail","--reset-offsets","--to-earliest","--execute")
 finally:
     run("start","notification")
@@ -59,7 +78,8 @@ print("SMTP recovery, two relay workers and Kafka redelivery without duplicate j
 
 # Kafka accepts the allowed segment and rejects TCP from the default application segment.
 run("exec","-T","kafka","bash","-ec","exec 3<>/dev/tcp/kafka/9092; exec 3>&-")
-address=subprocess.run(["docker","inspect","-f","{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}","idp-bootstrap-kafka-1"],capture_output=True,check=True).stdout.decode().strip()
+kafka_id = run("ps", "-q", "kafka").strip()
+address=subprocess.run(["docker","inspect","-f","{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",kafka_id],capture_output=True,check=True).stdout.decode().strip()
 denied=subprocess.run(compose+["exec","-T","talent-db","nc","-z","-w","2",address,"9092"],capture_output=True)
 assert denied.returncode != 0
 print("Kafka private network isolation passed")
